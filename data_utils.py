@@ -26,6 +26,13 @@ REQUIRED_COLUMNS = {
     "available_on_survey_day",
 }
 
+MONTHLY_TREND_COLUMNS = (
+    "units_collected_month",
+    "units_requested_month",
+    "units_transfused",
+    "units_expired",
+)
+
 NUMERIC_COLUMNS = {
     "id",
     "has_component_separation",
@@ -109,6 +116,31 @@ def validate_dashboard_columns(data: pd.DataFrame) -> None:
             "The CSV is missing columns required by this dashboard: "
             + ", ".join(missing)
         )
+
+
+def aggregate_monthly_trends(data: pd.DataFrame) -> pd.DataFrame:
+    """Sum monthly indicators across records and return them in date order."""
+    required_columns = {"year", "month", *MONTHLY_TREND_COLUMNS}
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot build monthly trends; missing columns: " + ", ".join(missing)
+        )
+
+    monthly_data = (
+        data.groupby(["year", "month"], as_index=False)[list(MONTHLY_TREND_COLUMNS)]
+        .sum(min_count=1)
+        .sort_values(["year", "month"])
+    )
+    monthly_data["period"] = pd.to_datetime(
+        dict(year=monthly_data["year"], month=monthly_data["month"], day=1),
+        errors="coerce",
+    )
+    return (
+        monthly_data.dropna(subset=["period"])
+        .set_index("period")[list(MONTHLY_TREND_COLUMNS)]
+        .sort_index()
+    )
 
 
 def profile_data(data: pd.DataFrame) -> pd.DataFrame:

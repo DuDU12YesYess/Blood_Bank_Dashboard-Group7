@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from data_utils import (
+    aggregate_monthly_trends,
     clean_data,
     load_remote_data,
     load_uploaded_data,
@@ -112,39 +113,48 @@ metric_columns[3].metric("Expired units", f"{expired_units:,}")
 metric_columns[4].metric("Units requested", f"{requested_units:,}")
 st.metric("Records reporting a shortage", f"{shortage_rate:.1f}%")
 
-trend = (
-    filtered_data.groupby(["year", "month"], as_index=False)[
-        ["units_collected_month", "units_requested_month", "units_transfused"]
-    ]
+st.subheader("Historical trends")
+st.caption("Monthly totals from the selected data source and dashboard filters.")
+trend_data = aggregate_monthly_trends(filtered_data)
+
+if trend_data.empty:
+    st.info("No valid year and month values are available for the trend charts.")
+else:
+    supply_chart, comparison_chart = st.columns(2)
+    with supply_chart:
+        st.markdown("**Blood supply activity over time**")
+        st.caption("Monthly units collected, transfused, and expired.")
+        supply_trends = trend_data[
+            ["units_collected_month", "units_transfused", "units_expired"]
+        ].rename(
+            columns={
+                "units_collected_month": "Units collected",
+                "units_transfused": "Units transfused",
+                "units_expired": "Units expired",
+            }
+        )
+        st.line_chart(supply_trends)
+
+    with comparison_chart:
+        st.markdown("**Supply vs. demand over time**")
+        st.caption("Monthly units collected compared with units requested.")
+        supply_demand_trends = trend_data[
+            ["units_collected_month", "units_requested_month"]
+        ].rename(
+            columns={
+                "units_collected_month": "Units collected",
+                "units_requested_month": "Units requested",
+            }
+        )
+        st.line_chart(supply_demand_trends)
+
+st.subheader("Units requested by blood group")
+blood_group_demand = (
+    filtered_data.groupby("blood_group")["units_requested_month"]
     .sum()
-    .sort_values(["year", "month"])
+    .sort_values(ascending=False)
 )
-trend["period"] = pd.to_datetime(
-    dict(year=trend["year"], month=trend["month"], day=1), errors="coerce"
-)
-trend = trend.dropna(subset=["period"]).set_index("period")
-
-left, right = st.columns(2)
-with left:
-    st.subheader("Monthly supply and demand")
-    st.line_chart(
-        trend[
-            [
-                "units_collected_month",
-                "units_requested_month",
-                "units_transfused",
-            ]
-        ]
-    )
-
-with right:
-    st.subheader("Units requested by blood group")
-    blood_group_demand = (
-        filtered_data.groupby("blood_group")["units_requested_month"]
-        .sum()
-        .sort_values(ascending=False)
-    )
-    st.bar_chart(blood_group_demand)
+st.bar_chart(blood_group_demand)
 
 st.subheader("Shortages by product category")
 shortages = (
