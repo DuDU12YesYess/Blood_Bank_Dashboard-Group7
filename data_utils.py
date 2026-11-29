@@ -12,9 +12,21 @@ DATA_URL = (
     "https://huggingface.co/datasets/xyz4013/blood-bank-supply-management/"
     "resolve/main/data/blood_national_blood_centre.csv"
 )
+DATA_URLS = {
+    "national_blood_centre": DATA_URL,
+    "district_hospital": (
+        "https://huggingface.co/datasets/xyz4013/blood-bank-supply-management/"
+        "resolve/main/data/blood_district_hospital_bb.csv"
+    ),
+    "rural_hospital": (
+        "https://huggingface.co/datasets/xyz4013/blood-bank-supply-management/"
+        "resolve/main/data/blood_rural_hospital_bb.csv"
+    ),
+}
 
 REQUIRED_COLUMNS = {
     "facility_id",
+    "facility_level",
     "year",
     "month",
     "units_collected_month",
@@ -95,8 +107,13 @@ def authenticate_dashboard(
 
 
 def load_remote_data() -> pd.DataFrame:
-    """Load the public CSV over HTTPS without requiring Hugging Face adapters."""
-    return pd.read_csv(DATA_URL)
+    """Load all facility-level scenarios and combine them for comparison."""
+    frames = []
+    for facility_level, url in DATA_URLS.items():
+        frame = pd.read_csv(url)
+        frame["facility_level"] = facility_level
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True)
 
 
 def load_uploaded_data(file: BinaryIO) -> pd.DataFrame:
@@ -159,6 +176,7 @@ def validate_dashboard_columns(data: pd.DataFrame) -> None:
 def filter_dashboard_data(
     data: pd.DataFrame,
     *,
+    facility_levels: list[object] | None = None,
     facility_ids: list[object] | None = None,
     blood_groups: list[object] | None = None,
     product_names: list[object] | None = None,
@@ -178,6 +196,7 @@ def filter_dashboard_data(
                 )
             ]
     selections = (
+        ("facility_level", facility_levels),
         ("facility_id", facility_ids),
         ("blood_group", blood_groups),
         ("product_name", product_names),
@@ -275,6 +294,90 @@ def build_historical_quantity_history(data: pd.DataFrame) -> pd.DataFrame:
         .sort_values("period")
         .reset_index(drop=True)
     )
+
+
+def build_facility_level_comparison(data: pd.DataFrame) -> pd.DataFrame:
+    """Summarize and compare blood supply indicators by facility level."""
+    required_columns = {
+        "facility_level",
+        "facility_id",
+        "units_collected_month",
+        "units_requested_month",
+        "units_transfused",
+        "units_expired",
+        "available_on_survey_day",
+        "shortage_in_last_month",
+    }
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot compare facility levels; missing columns: "
+            + ", ".join(missing)
+        )
+
+    comparison = data.loc[:, list(required_columns)].copy()
+    numeric_columns = required_columns.difference(
+        {"facility_level", "facility_id"}
+    )
+    for column in numeric_columns:
+        comparison[column] = pd.to_numeric(comparison[column], errors="coerce")
+
+    summary = (
+        comparison.groupby("facility_level", as_index=False)
+        .agg(
+            facilities=("facility_id", "nunique"),
+            records=("facility_id", "size"),
+            units_collected=("units_collected_month", "sum"),
+            units_requested=("units_requested_month", "sum"),
+            units_transfused=("units_transfused", "sum"),
+            units_expired=("units_expired", "sum"),
+            available_rate=("available_on_survey_day", "mean"),
+            shortage_rate=("shortage_in_last_month", "mean"),
+        )
+        .sort_values("facility_level")
+        .reset_index(drop=True)
+    )
+
+    summary["available_rate"] = (summary["available_rate"] * 100).round(1)
+    summary["shortage_rate"] = (summary["shortage_rate"] * 100).round(1)
+    summary["demand_fulfillment_pct"] = (
+        summary["units_transfused"].div(summary["units_requested"])
+        .mul(100)
+        .where(summary["units_requested"].ne(0))
+        .fillna(0)
+        .round(1)
+    )
+
+    level_order = [
+        "national_blood_centre",
+        "district_hospital",
+        "rural_hospital",
+    ]
+    summary["facility_level"] = pd.Categorical(
+        summary["facility_level"],
+        categories=level_order,
+        ordered=True,
+    )
+    summary = summary.sort_values("facility_level")
+    summary["facility_level"] = summary["facility_level"].astype(str)
+
+    if "national_blood_centre" in summary["facility_level"].values:
+        national = summary.loc[
+            summary["facility_level"].eq("national_blood_centre")
+        ].iloc[0]
+        for column in ("units_collected", "units_requested", "units_transfused"):
+            baseline = float(national[column])
+            if baseline == 0:
+                baseline = pd.NA
+            summary[f"{column}_vs_national"] = (
+                summary[column].sub(national[column])
+                .div(baseline)
+                .mul(100)
+                .fillna(0)
+                .round(1)
+            )
+
+    return summary
 
 
 def profile_data(data: pd.DataFrame) -> pd.DataFrame:

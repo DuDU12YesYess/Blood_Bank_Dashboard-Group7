@@ -7,6 +7,7 @@ import pandas as pd
 from data_utils import (
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_facility_level_comparison,
     build_historical_quantity_history,
     classify_availability,
     filter_dashboard_data,
@@ -98,6 +99,53 @@ class HistoricalQuantityHistoryTests(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history.iloc[0]["units_collected_month"], 10)
         self.assertEqual(history.iloc[0]["units_transfused"], 8)
+
+
+class FacilityLevelComparisonTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.data = pd.DataFrame(
+            {
+                "facility_level": [
+                    "national_blood_centre",
+                    "national_blood_centre",
+                    "district_hospital",
+                    "rural_hospital",
+                ],
+                "facility_id": ["N1", "N2", "D1", "R1"],
+                "units_collected_month": [100, 100, 50, 10],
+                "units_requested_month": [120, 80, 80, 20],
+                "units_transfused": [100, 80, 40, 5],
+                "units_expired": [10, 10, 20, 5],
+                "available_on_survey_day": [1, 1, 1, 0],
+                "shortage_in_last_month": [0, 0, 1, 1],
+            }
+        )
+
+    def test_summarizes_all_facility_levels(self) -> None:
+        comparison = build_facility_level_comparison(self.data)
+
+        self.assertEqual(
+            comparison["facility_level"].tolist(),
+            [
+                "national_blood_centre",
+                "district_hospital",
+                "rural_hospital",
+            ],
+        )
+        national = comparison.iloc[0]
+        district = comparison.iloc[1]
+        rural = comparison.iloc[2]
+        self.assertEqual(national["units_collected"], 200)
+        self.assertEqual(district["units_collected"], 50)
+        self.assertEqual(rural["units_collected"], 10)
+        self.assertEqual(national["facilities"], 2)
+
+    def test_highlights_difference_from_national_baseline(self) -> None:
+        comparison = build_facility_level_comparison(self.data)
+        rural = comparison.iloc[2]
+
+        self.assertEqual(rural["units_collected_vs_national"], -95.0)
+        self.assertEqual(rural["units_transfused_vs_national"], -97.2)
 
 
 class FilterDashboardDataTests(unittest.TestCase):

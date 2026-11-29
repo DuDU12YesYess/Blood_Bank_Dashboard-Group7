@@ -11,6 +11,7 @@ import streamlit as st
 from data_utils import (
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_facility_level_comparison,
     build_historical_quantity_history,
     clean_data,
     filter_dashboard_data,
@@ -110,6 +111,11 @@ with st.sidebar:
 
     years = sorted(data["year"].dropna().unique().tolist())
     months = list(range(1, 13))
+    facility_levels = [
+        "national_blood_centre",
+        "district_hospital",
+        "rural_hospital",
+    ]
     facility_ids = sorted(data["facility_id"].dropna().unique().tolist())
     blood_groups = sorted(data["blood_group"].dropna().unique().tolist())
     product_names = sorted(data["product_name"].dropna().unique().tolist())
@@ -118,6 +124,7 @@ with st.sidebar:
     if reset_filters:
         st.session_state["filter_year"] = years
         st.session_state["filter_month"] = months
+        st.session_state["filter_facility_level"] = facility_levels
         st.session_state["filter_facility"] = facility_ids
         st.session_state["filter_blood_group"] = blood_groups
         st.session_state["filter_blood_product"] = product_names
@@ -136,6 +143,13 @@ with st.sidebar:
         default=months,
         format_func=lambda month: calendar.month_name[month],
         key="filter_month",
+    )
+    selected_facility_levels = st.multiselect(
+        "Facility level",
+        facility_levels,
+        default=facility_levels,
+        format_func=lambda level: level.replace("_", " ").title(),
+        key="filter_facility_level",
     )
     selected_facility_ids = st.multiselect(
         "Facility",
@@ -165,6 +179,7 @@ with st.sidebar:
 # Apply every filter together. Empty selections intentionally produce an empty result.
 filtered_data = filter_dashboard_data(
     data,
+    facility_levels=selected_facility_levels,
     facility_ids=selected_facility_ids,
     blood_groups=selected_blood_groups,
     product_names=selected_product_names,
@@ -191,6 +206,62 @@ metric_columns[2].metric("Units transfused", f"{transfused_units:,}")
 metric_columns[3].metric("Expired units", f"{expired_units:,}")
 metric_columns[4].metric("Units requested", f"{requested_units:,}")
 st.metric("Records reporting a shortage", f"{shortage_rate:.1f}%")
+
+st.subheader("Facility-level supply comparison")
+st.caption(
+    "Compare national, district, and rural blood supply performance using "
+    "the same active dashboard filters."
+)
+facility_comparison = build_facility_level_comparison(filtered_data)
+
+if facility_comparison.empty:
+    st.info("No facility-level records are available for comparison.")
+else:
+    level_columns = st.columns(len(facility_comparison))
+    for position, (_, level_row) in enumerate(facility_comparison.iterrows()):
+        level_name = str(level_row["facility_level"]).replace("_", " ").title()
+        with level_columns[position]:
+            st.metric(
+                level_name,
+                f"{int(level_row['units_collected']):,} collected",
+                f"{level_row['units_transfused']:,} transfused",
+            )
+            st.caption(
+                f"{level_row['facilities']} facilities | "
+                f"{level_row['available_rate']:.1f}% availability | "
+                f"{level_row['shortage_rate']:.1f}% shortage rate"
+            )
+
+    comparison_chart = facility_comparison.set_index("facility_level")[
+        ["units_collected", "units_requested", "units_transfused", "units_expired"]
+    ].rename(
+        columns={
+            "units_collected": "Collected",
+            "units_requested": "Requested",
+            "units_transfused": "Transfused",
+            "units_expired": "Expired",
+        }
+    )
+    st.bar_chart(comparison_chart)
+
+    comparison_table = facility_comparison.rename(
+        columns={
+            "facility_level": "Facility level",
+            "facilities": "Facilities",
+            "records": "Records",
+            "units_collected": "Units collected",
+            "units_requested": "Units requested",
+            "units_transfused": "Units transfused",
+            "units_expired": "Units expired",
+            "available_rate": "Available (%)",
+            "shortage_rate": "Shortage (%)",
+            "demand_fulfillment_pct": "Demand fulfilled (%)",
+            "units_collected_vs_national": "Collected vs national (%)",
+            "units_requested_vs_national": "Requested vs national (%)",
+            "units_transfused_vs_national": "Transfused vs national (%)",
+        }
+    )
+    st.dataframe(comparison_table, hide_index=True, use_container_width=True)
 
 availability_counts = filtered_data["availability_state"].value_counts()
 availability_columns = st.columns(3)
