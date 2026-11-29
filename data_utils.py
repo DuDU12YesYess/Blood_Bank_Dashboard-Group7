@@ -2,6 +2,7 @@
 ##use dataset from huggingface to load the data
 from __future__ import annotations
 
+import hmac
 import re
 from typing import BinaryIO
 
@@ -67,6 +68,32 @@ NUMERIC_COLUMNS = {
 }
 
 
+def classify_availability(available_on_survey_day: object, shortage_last_month: object) -> str:
+    """Classify a blood product row as available, low stock, or empty."""
+    available = pd.to_numeric(available_on_survey_day, errors="coerce")
+    shortage = pd.to_numeric(shortage_last_month, errors="coerce")
+    if available == 0:
+        return "Empty"
+    if shortage == 1:
+        return "Low stock"
+    return "Available"
+
+
+def authenticate_dashboard(
+    username: str,
+    password: str,
+    expected_username: str,
+    expected_password: str,
+) -> bool:
+    """Authenticate dashboard credentials using constant-time string comparisons."""
+    if not expected_username or not expected_password:
+        return False
+    return hmac.compare_digest(username, expected_username) and hmac.compare_digest(
+        password,
+        expected_password,
+    )
+
+
 def load_remote_data() -> pd.DataFrame:
     """Load the public CSV over HTTPS without requiring Hugging Face adapters."""
     return pd.read_csv(DATA_URL)
@@ -97,6 +124,15 @@ def clean_data(raw_data: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     for column in NUMERIC_COLUMNS.intersection(cleaned.columns):
         cleaned[column] = pd.to_numeric(cleaned[column], errors="coerce")
 
+    if {"available_on_survey_day", "shortage_in_last_month"}.issubset(cleaned.columns):
+        cleaned["availability_state"] = [
+            classify_availability(available, shortage)
+            for available, shortage in zip(
+                cleaned["available_on_survey_day"],
+                cleaned["shortage_in_last_month"],
+            )
+        ]
+
     rows_before = len(cleaned)
     cleaned = cleaned.drop_duplicates().reset_index(drop=True)
     summary = {
@@ -126,15 +162,26 @@ def filter_dashboard_data(
     facility_ids: list[object] | None = None,
     blood_groups: list[object] | None = None,
     product_names: list[object] | None = None,
+    availability_states: list[object] | None = None,
     years: list[object] | None = None,
     months: list[object] | None = None,
 ) -> pd.DataFrame:
     """Apply dashboard filters together using the intersection of every selection."""
     filtered = data.copy()
+    if "availability_state" not in filtered.columns:
+        if {"available_on_survey_day", "shortage_in_last_month"}.issubset(filtered.columns):
+            filtered["availability_state"] = [
+                classify_availability(available, shortage)
+                for available, shortage in zip(
+                    filtered["available_on_survey_day"],
+                    filtered["shortage_in_last_month"],
+                )
+            ]
     selections = (
         ("facility_id", facility_ids),
         ("blood_group", blood_groups),
         ("product_name", product_names),
+        ("availability_state", availability_states),
         ("year", years),
         ("month", months),
     )

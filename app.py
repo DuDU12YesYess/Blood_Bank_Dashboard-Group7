@@ -2,6 +2,7 @@
 ## connect to streamlit and load the data
 
 import calendar
+import os
 import urllib.error
 
 import pandas as pd
@@ -9,6 +10,7 @@ import streamlit as st
 
 from data_utils import (
     aggregate_monthly_trends,
+    authenticate_dashboard,
     clean_data,
     filter_dashboard_data,
     load_remote_data,
@@ -18,6 +20,42 @@ from data_utils import (
 )
 
 st.set_page_config(page_title="Blood Supply Dashboard", page_icon="🩸", layout="wide")
+
+try:
+    dashboard_secrets = st.secrets["dashboard"]
+    expected_username = str(dashboard_secrets.get("username", ""))
+    expected_password = str(dashboard_secrets.get("password", ""))
+except Exception:
+    expected_username = os.getenv("DASHBOARD_USERNAME", "")
+    expected_password = os.getenv("DASHBOARD_PASSWORD", "")
+
+if "dashboard_authenticated" not in st.session_state:
+    st.session_state["dashboard_authenticated"] = False
+
+if not st.session_state["dashboard_authenticated"]:
+    st.title("Blood Supply & Demand Dashboard")
+    st.subheader("Sign in")
+    if not expected_username or not expected_password:
+        st.error("Dashboard access is not configured. Contact the administrator.")
+        st.stop()
+
+    with st.form("dashboard_login"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Sign in")
+
+    if submitted:
+        if authenticate_dashboard(
+            username,
+            password,
+            expected_username,
+            expected_password,
+        ):
+            st.session_state["dashboard_authenticated"] = True
+            st.rerun()
+        else:
+            st.error("Unauthorized: invalid username or password.")
+    st.stop()
 
 
 @st.cache_data(ttl=3600, show_spinner="Loading blood supply data...")
@@ -74,6 +112,7 @@ with st.sidebar:
     facility_ids = sorted(data["facility_id"].dropna().unique().tolist())
     blood_groups = sorted(data["blood_group"].dropna().unique().tolist())
     product_names = sorted(data["product_name"].dropna().unique().tolist())
+    availability_states = ["Available", "Low stock", "Empty"]
 
     if reset_filters:
         st.session_state["filter_year"] = years
@@ -81,6 +120,7 @@ with st.sidebar:
         st.session_state["filter_facility"] = facility_ids
         st.session_state["filter_blood_group"] = blood_groups
         st.session_state["filter_blood_product"] = product_names
+        st.session_state["filter_availability"] = availability_states
         st.rerun()
 
     selected_years = st.multiselect(
@@ -114,6 +154,12 @@ with st.sidebar:
         default=product_names,
         key="filter_blood_product",
     )
+    selected_availability_states = st.multiselect(
+        "Availability",
+        availability_states,
+        default=availability_states,
+        key="filter_availability",
+    )
 
 # Apply every filter together. Empty selections intentionally produce an empty result.
 filtered_data = filter_dashboard_data(
@@ -121,6 +167,7 @@ filtered_data = filter_dashboard_data(
     facility_ids=selected_facility_ids,
     blood_groups=selected_blood_groups,
     product_names=selected_product_names,
+    availability_states=selected_availability_states,
     years=selected_years,
     months=selected_months,
 )
@@ -143,6 +190,30 @@ metric_columns[2].metric("Units transfused", f"{transfused_units:,}")
 metric_columns[3].metric("Expired units", f"{expired_units:,}")
 metric_columns[4].metric("Units requested", f"{requested_units:,}")
 st.metric("Records reporting a shortage", f"{shortage_rate:.1f}%")
+
+availability_counts = filtered_data["availability_state"].value_counts()
+availability_columns = st.columns(3)
+availability_columns[0].metric("Available records", f"{int(availability_counts.get('Available', 0)):,}")
+availability_columns[1].metric("Low-stock records", f"{int(availability_counts.get('Low stock', 0)):,}")
+availability_columns[2].metric("Empty records", f"{int(availability_counts.get('Empty', 0)):,}")
+
+st.subheader("Blood product availability")
+availability_summary = (
+    filtered_data.groupby(
+        ["product_name", "blood_group", "availability_state"],
+        as_index=False,
+    )
+    .agg(
+        records=("availability_state", "size"),
+        units_available=("available_on_survey_day", "sum"),
+        units_requested=("units_requested_month", "sum"),
+    )
+    .sort_values(
+        ["availability_state", "product_name", "blood_group"],
+        ascending=[True, True, True],
+    )
+)
+st.dataframe(availability_summary, hide_index=True)
 
 st.subheader("Historical trends")
 st.caption("Monthly totals from the selected data source and dashboard filters.")

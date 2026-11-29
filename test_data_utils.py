@@ -4,7 +4,12 @@ import unittest
 
 import pandas as pd
 
-from data_utils import aggregate_monthly_trends, filter_dashboard_data
+from data_utils import (
+    aggregate_monthly_trends,
+    authenticate_dashboard,
+    classify_availability,
+    filter_dashboard_data,
+)
 
 
 class AggregateMonthlyTrendsTests(unittest.TestCase):
@@ -64,6 +69,8 @@ class FilterDashboardDataTests(unittest.TestCase):
                 "year": [2023, 2024, 2024],
                 "month": [10, 1, 10],
                 "units_requested_month": [243, 100, 150],
+                "available_on_survey_day": [1, 1, 0],
+                "shortage_in_last_month": [0, 1, 1],
             }
         )
 
@@ -93,6 +100,41 @@ class FilterDashboardDataTests(unittest.TestCase):
             months=[10],
         )
         self.assertTrue(filtered.empty)
+
+    def test_availability_states_are_filtered_and_combined(self) -> None:
+        filtered = filter_dashboard_data(
+            self.data,
+            blood_groups=["O_pos"],
+            availability_states=["Low stock"],
+        )
+        self.assertTrue(filtered.empty)
+
+        low_stock = filter_dashboard_data(
+            self.data,
+            availability_states=["Low stock"],
+        )
+        self.assertEqual(low_stock["units_requested_month"].tolist(), [100])
+
+
+class AvailabilityAndAuthorizationTests(unittest.TestCase):
+    def test_availability_classification(self) -> None:
+        self.assertEqual(classify_availability(1, 0), "Available")
+        self.assertEqual(classify_availability(1, 1), "Low stock")
+        self.assertEqual(classify_availability(0, 1), "Empty")
+
+    def test_authorized_and_unauthorized_credentials(self) -> None:
+        self.assertTrue(
+            authenticate_dashboard("admin", "secret", "admin", "secret")
+        )
+        self.assertFalse(
+            authenticate_dashboard("guest", "secret", "admin", "secret")
+        )
+        self.assertFalse(
+            authenticate_dashboard("admin", "wrong", "admin", "secret")
+        )
+
+    def test_missing_auth_configuration_denies_access(self) -> None:
+        self.assertFalse(authenticate_dashboard("admin", "secret", "", ""))
 
 
 if __name__ == "__main__":
