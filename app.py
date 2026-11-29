@@ -10,6 +10,7 @@ import streamlit as st
 from data_utils import (
     aggregate_monthly_trends,
     clean_data,
+    filter_dashboard_data,
     load_remote_data,
     load_uploaded_data,
     profile_data,
@@ -66,33 +67,63 @@ except (OSError, ValueError, pd.errors.ParserError, urllib.error.URLError) as er
 
 with st.sidebar:
     st.header("Filters")
+    reset_filters = st.button("Reset filters", use_container_width=True)
+
     years = sorted(data["year"].dropna().unique().tolist())
-    selected_years = st.multiselect("Year", years, default=years)
     months = list(range(1, 13))
+    facility_ids = sorted(data["facility_id"].dropna().unique().tolist())
+    blood_groups = sorted(data["blood_group"].dropna().unique().tolist())
+    product_names = sorted(data["product_name"].dropna().unique().tolist())
+
+    if reset_filters:
+        st.session_state["filter_year"] = years
+        st.session_state["filter_month"] = months
+        st.session_state["filter_facility"] = facility_ids
+        st.session_state["filter_blood_group"] = blood_groups
+        st.session_state["filter_blood_product"] = product_names
+        st.rerun()
+
+    selected_years = st.multiselect(
+        "Year",
+        years,
+        default=years,
+        key="filter_year",
+    )
     selected_months = st.multiselect(
         "Month",
         months,
         default=months,
         format_func=lambda month: calendar.month_name[month],
+        key="filter_month",
+    )
+    selected_facility_ids = st.multiselect(
+        "Facility",
+        facility_ids,
+        default=facility_ids,
+        key="filter_facility",
+    )
+    selected_blood_groups = st.multiselect(
+        "Blood group",
+        blood_groups,
+        default=blood_groups,
+        key="filter_blood_group",
+    )
+    selected_product_names = st.multiselect(
+        "Blood product",
+        product_names,
+        default=product_names,
+        key="filter_blood_product",
     )
 
-    filter_columns = {
-        "Region": "region_type",
-        "Blood group": "blood_group",
-        "Product category": "product_category",
-    }
-    selections: dict[str, list[object]] = {}
-    for label, column in filter_columns.items():
-        options = sorted(data[column].dropna().unique().tolist())
-        selections[column] = st.multiselect(label, options, default=options)
-
-# Apply the selected year and month before the other dashboard filters.
-period_filtered_data = data.loc[
-    data["year"].isin(selected_years) & data["month"].isin(selected_months)
-].copy()
-filtered_data = period_filtered_data
-for column, selected_values in selections.items():
-    filtered_data = filtered_data.loc[filtered_data[column].isin(selected_values)]
+# Apply every filter together. Empty selections intentionally produce an empty result.
+filtered_data = filter_dashboard_data(
+    data,
+    facility_ids=selected_facility_ids,
+    blood_groups=selected_blood_groups,
+    product_names=selected_product_names,
+    years=selected_years,
+    months=selected_months,
+)
 
 if filtered_data.empty:
     st.warning("No records match the selected filters.")
@@ -181,8 +212,8 @@ with st.expander("Data inspection and cleaning report"):
     st.dataframe(data.head(100), hide_index=True)
 
 st.download_button(
-    "Download cleaned data",
-    data=data.to_csv(index=False).encode("utf-8"),
-    file_name="blood_supply_cleaned.csv",
+    "Download filtered data",
+    data=filtered_data.to_csv(index=False).encode("utf-8"),
+    file_name="blood_supply_filtered.csv",
     mime="text/csv",
 )

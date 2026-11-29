@@ -13,6 +13,7 @@ DATA_URL = (
 )
 
 REQUIRED_COLUMNS = {
+    "facility_id",
     "year",
     "month",
     "units_collected_month",
@@ -20,6 +21,7 @@ REQUIRED_COLUMNS = {
     "units_transfused",
     "units_expired",
     "blood_group",
+    "product_name",
     "product_category",
     "region_type",
     "shortage_in_last_month",
@@ -116,6 +118,35 @@ def validate_dashboard_columns(data: pd.DataFrame) -> None:
             "The CSV is missing columns required by this dashboard: "
             + ", ".join(missing)
         )
+
+
+def filter_dashboard_data(
+    data: pd.DataFrame,
+    *,
+    facility_ids: list[object] | None = None,
+    blood_groups: list[object] | None = None,
+    product_names: list[object] | None = None,
+    years: list[object] | None = None,
+    months: list[object] | None = None,
+) -> pd.DataFrame:
+    """Apply dashboard filters together using the intersection of every selection."""
+    filtered = data.copy()
+    selections = (
+        ("facility_id", facility_ids),
+        ("blood_group", blood_groups),
+        ("product_name", product_names),
+        ("year", years),
+        ("month", months),
+    )
+
+    for column, selected_values in selections:
+        if selected_values is None:
+            continue
+        if column not in filtered.columns:
+            raise ValueError(f"Cannot filter dashboard data; missing column: {column}")
+        filtered = filtered.loc[filtered[column].isin(selected_values)]
+
+    return filtered
 
 
 def aggregate_monthly_trends(data: pd.DataFrame) -> pd.DataFrame:
