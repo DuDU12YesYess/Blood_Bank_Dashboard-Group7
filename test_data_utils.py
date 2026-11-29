@@ -7,6 +7,7 @@ import pandas as pd
 from data_utils import (
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_historical_quantity_history,
     classify_availability,
     filter_dashboard_data,
 )
@@ -57,6 +58,46 @@ class AggregateMonthlyTrendsTests(unittest.TestCase):
 
         self.assertEqual(trends.index.tolist(), [pd.Timestamp("2024-01-01")])
         self.assertEqual(trends["units_collected_month"].tolist(), [10])
+
+
+class HistoricalQuantityHistoryTests(unittest.TestCase):
+    def test_builds_separate_monthly_collection_and_transfusion_totals(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2024, 2024, 2025],
+                "month": [2, 2, 1],
+                "units_collected_month": [10, 15, 30],
+                "units_transfused": [8, 9, 25],
+            }
+        )
+
+        history = build_historical_quantity_history(data)
+
+        self.assertEqual(
+            history["period"].tolist(),
+            [
+                pd.Timestamp("2024-02-01"),
+                pd.Timestamp("2025-01-01"),
+            ],
+        )
+        self.assertEqual(history["units_collected_month"].tolist(), [25, 30])
+        self.assertEqual(history["units_transfused"].tolist(), [17, 25])
+
+    def test_ignores_invalid_period_and_quantity_values(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2024, 2024, 2024],
+                "month": [1, 13, 2],
+                "units_collected_month": [10, 100, "invalid"],
+                "units_transfused": [8, 80, -5],
+            }
+        )
+
+        history = build_historical_quantity_history(data)
+
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history.iloc[0]["units_collected_month"], 10)
+        self.assertEqual(history.iloc[0]["units_transfused"], 8)
 
 
 class FilterDashboardDataTests(unittest.TestCase):

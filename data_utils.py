@@ -221,6 +221,62 @@ def aggregate_monthly_trends(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def build_historical_quantity_history(data: pd.DataFrame) -> pd.DataFrame:
+    """Build separate monthly collection and transfusion totals for history review."""
+    required_columns = {
+        "year",
+        "month",
+        "units_collected_month",
+        "units_transfused",
+    }
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot build historical quantities; missing columns: "
+            + ", ".join(missing)
+        )
+
+    history = data.loc[:, list(required_columns)].copy()
+    history["year"] = pd.to_numeric(history["year"], errors="coerce")
+    history["month"] = pd.to_numeric(history["month"], errors="coerce")
+    history["units_collected_month"] = pd.to_numeric(
+        history["units_collected_month"],
+        errors="coerce",
+    )
+    history["units_transfused"] = pd.to_numeric(
+        history["units_transfused"],
+        errors="coerce",
+    )
+    history.loc[history["units_collected_month"] < 0, "units_collected_month"] = pd.NA
+    history.loc[history["units_transfused"] < 0, "units_transfused"] = pd.NA
+    history = history.dropna(
+        subset=["units_collected_month", "units_transfused"],
+        how="all",
+    )
+
+    valid_period = history["year"].between(1, 9999) & history["month"].between(1, 12)
+    history = history.loc[valid_period]
+    history["period"] = pd.to_datetime(
+        dict(
+            year=history["year"].astype("int64"),
+            month=history["month"].astype("int64"),
+            day=1,
+        ),
+        errors="coerce",
+    )
+
+    return (
+        history.dropna(subset=["period"])
+        .groupby("period", as_index=False)
+        .agg(
+            units_collected_month=("units_collected_month", "sum"),
+            units_transfused=("units_transfused", "sum"),
+        )
+        .sort_values("period")
+        .reset_index(drop=True)
+    )
+
+
 def profile_data(data: pd.DataFrame) -> pd.DataFrame:
     """Return a compact per-column inspection table."""
     return pd.DataFrame(

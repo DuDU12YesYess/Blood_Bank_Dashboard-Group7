@@ -11,6 +11,7 @@ import streamlit as st
 from data_utils import (
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_historical_quantity_history,
     clean_data,
     filter_dashboard_data,
     load_remote_data,
@@ -249,6 +250,51 @@ else:
             }
         )
         st.line_chart(supply_demand_trends)
+
+st.subheader("Historical collection and transfusion quantities")
+st.caption(
+    "Time-period review for the selected facilities, blood groups, products, "
+    "availability states, and months."
+)
+history = build_historical_quantity_history(filtered_data)
+
+if history.empty:
+    st.info("No valid historical collection or transfusion quantities are available.")
+else:
+    historical_collection = history.set_index("period")[["units_collected_month"]].rename(
+        columns={"units_collected_month": "Units collected"}
+    )
+    historical_transfusion = history.set_index("period")[["units_transfused"]].rename(
+        columns={"units_transfused": "Units transfused"}
+    )
+
+    collection_column, transfusion_column = st.columns(2)
+    with collection_column:
+        st.markdown("**Historical blood collection**")
+        st.metric(
+            "Total units collected",
+            f"{int(history['units_collected_month'].sum(min_count=1)):,.0f}",
+        )
+        st.line_chart(historical_collection)
+
+    with transfusion_column:
+        st.markdown("**Historical blood transfusion**")
+        st.metric(
+            "Total units transfused",
+            f"{int(history['units_transfused'].sum(min_count=1)):,.0f}",
+        )
+        st.line_chart(historical_transfusion)
+
+    history_table = history.copy()
+    history_table["period"] = history_table["period"].dt.strftime("%Y-%m")
+    history_table = history_table.rename(
+        columns={
+            "period": "Period",
+            "units_collected_month": "Units collected",
+            "units_transfused": "Units transfused",
+        }
+    )
+    st.dataframe(history_table, hide_index=True)
 
 st.subheader("Units requested by blood group")
 blood_group_demand = (
