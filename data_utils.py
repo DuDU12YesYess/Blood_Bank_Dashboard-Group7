@@ -380,6 +380,101 @@ def build_facility_level_comparison(data: pd.DataFrame) -> pd.DataFrame:
     return summary
 
 
+def build_inventory_summary(data: pd.DataFrame) -> pd.DataFrame:
+    """Summarize inventory records by blood group and blood product."""
+    required_columns = {
+        "year",
+        "month",
+        "blood_group",
+        "product_name",
+        "units_collected_month",
+        "units_requested_month",
+        "units_transfused",
+        "units_expired",
+        "available_on_survey_day",
+        "shortage_in_last_month",
+    }
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot build inventory summary; missing columns: "
+            + ", ".join(missing)
+        )
+
+    inventory = data.copy()
+    for column in required_columns.difference(
+        {"blood_group", "product_name"}
+    ):
+        inventory[column] = pd.to_numeric(inventory[column], errors="coerce")
+
+    inventory["period"] = pd.to_datetime(
+        dict(
+            year=pd.to_numeric(inventory["year"], errors="coerce"),
+            month=pd.to_numeric(inventory["month"], errors="coerce"),
+            day=1,
+        ),
+        errors="coerce",
+    ).dt.strftime("%Y-%m")
+    inventory = inventory.dropna(subset=["period"])
+
+    summary = (
+        inventory.groupby(
+            ["period", "blood_group", "product_name"],
+            as_index=False,
+            dropna=True,
+        )
+        .agg(
+            records=("blood_group", "size"),
+            units_collected=("units_collected_month", "sum"),
+            units_requested=("units_requested_month", "sum"),
+            units_transfused=("units_transfused", "sum"),
+            units_expired=("units_expired", "sum"),
+            availability_records=("available_on_survey_day", "sum"),
+            shortage_records=("shortage_in_last_month", "sum"),
+        )
+        .sort_values(["period", "blood_group", "product_name"])
+        .reset_index(drop=True)
+    )
+    summary["availability_rate"] = (
+        summary["availability_records"].div(summary["records"]).mul(100).round(1)
+    )
+    summary["shortage_rate"] = (
+        summary["shortage_records"].div(summary["records"]).mul(100).round(1)
+    )
+
+    if "availability_state" not in inventory.columns:
+        inventory["availability_state"] = [
+            classify_availability(available, shortage)
+            for available, shortage in zip(
+                inventory["available_on_survey_day"],
+                inventory["shortage_in_last_month"],
+            )
+        ]
+    state_counts = (
+        inventory.groupby(
+            ["period", "blood_group", "product_name", "availability_state"],
+            as_index=False,
+        )
+        .size()
+        .pivot(
+            index=["period", "blood_group", "product_name"],
+            columns="availability_state",
+            values="size",
+        )
+        .fillna(0)
+        .reset_index()
+    )
+    summary = summary.merge(
+        state_counts,
+        on=["period", "blood_group", "product_name"],
+        how="left",
+    )
+    for state in ("Available", "Low stock", "Empty"):
+        if state not in summary.columns:
+            summary[state] = 0
+    return summary
+
+
 def profile_data(data: pd.DataFrame) -> pd.DataFrame:
     """Return a compact per-column inspection table."""
     return pd.DataFrame(

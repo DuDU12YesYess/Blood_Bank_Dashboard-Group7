@@ -9,6 +9,7 @@ from data_utils import (
     authenticate_dashboard,
     build_facility_level_comparison,
     build_historical_quantity_history,
+    build_inventory_summary,
     classify_availability,
     filter_dashboard_data,
 )
@@ -146,6 +147,50 @@ class FacilityLevelComparisonTests(unittest.TestCase):
 
         self.assertEqual(rural["units_collected_vs_national"], -95.0)
         self.assertEqual(rural["units_transfused_vs_national"], -97.2)
+
+
+class InventorySummaryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.data = pd.DataFrame(
+            {
+                "year": [2024, 2024, 2025, 2024],
+                "month": [1, 1, 2, 1],
+                "blood_group": ["O_pos", "O_pos", "A_pos", "O_pos"],
+                "product_name": [
+                    "whole_blood",
+                    "whole_blood",
+                    "packed_RBC",
+                    "packed_RBC",
+                ],
+                "units_collected_month": [100, 50, 30, 20],
+                "units_requested_month": [120, 60, 40, 25],
+                "units_transfused": [90, 40, 25, 15],
+                "units_expired": [5, 3, 2, 1],
+                "available_on_survey_day": [1, 1, 0, 1],
+                "shortage_in_last_month": [0, 1, 1, 0],
+            }
+        )
+
+    def test_filters_inventory_by_blood_group_product_and_period(self) -> None:
+        filtered = filter_dashboard_data(
+            self.data,
+            blood_groups=["O_pos"],
+            product_names=["whole_blood"],
+            years=[2024],
+            months=[1],
+        )
+        summary = build_inventory_summary(filtered)
+
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(summary.iloc[0]["period"], "2024-01")
+        self.assertEqual(summary.iloc[0]["units_collected"], 150)
+        self.assertEqual(summary.iloc[0]["units_requested"], 180)
+
+    def test_reset_selection_returns_unfiltered_inventory(self) -> None:
+        summary = build_inventory_summary(
+            filter_dashboard_data(self.data)
+        )
+        self.assertEqual(len(summary), 3)
 
 
 class FilterDashboardDataTests(unittest.TestCase):

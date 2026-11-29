@@ -13,6 +13,7 @@ from data_utils import (
     authenticate_dashboard,
     build_facility_level_comparison,
     build_historical_quantity_history,
+    build_inventory_summary,
     clean_data,
     filter_dashboard_data,
     load_remote_data,
@@ -206,6 +207,53 @@ metric_columns[2].metric("Units transfused", f"{transfused_units:,}")
 metric_columns[3].metric("Expired units", f"{expired_units:,}")
 metric_columns[4].metric("Units requested", f"{requested_units:,}")
 st.metric("Records reporting a shortage", f"{shortage_rate:.1f}%")
+
+st.subheader("Filtered inventory")
+st.caption(
+    "Inventory quantities filtered by blood group, blood product, and selected "
+    "year and month period."
+)
+inventory_summary = build_inventory_summary(filtered_data)
+if inventory_summary.empty:
+    st.info("No inventory rows match the selected filters.")
+else:
+    inventory_table = inventory_summary.rename(
+        columns={
+            "period": "Period",
+            "blood_group": "Blood group",
+            "product_name": "Blood product",
+            "records": "Records",
+            "units_collected": "Units collected",
+            "units_requested": "Units requested",
+            "units_transfused": "Units transfused",
+            "units_expired": "Units expired",
+            "availability_rate": "Availability (%)",
+            "shortage_rate": "Shortage (%)",
+            "Available": "Available records",
+            "Low stock": "Low-stock records",
+            "Empty": "Empty records",
+        }
+    )
+    st.dataframe(inventory_table, hide_index=True, use_container_width=True)
+
+    inventory_chart_data = inventory_summary.groupby(
+        ["blood_group", "product_name"],
+        as_index=False,
+    ).agg(
+        Units_collected=("units_collected", "sum"),
+        Units_requested=("units_requested", "sum"),
+        Units_transfused=("units_transfused", "sum"),
+    )
+    inventory_chart_data["Blood inventory"] = (
+        inventory_chart_data["blood_group"]
+        + " - "
+        + inventory_chart_data["product_name"]
+    )
+    st.bar_chart(
+        inventory_chart_data.set_index("Blood inventory")[
+            ["Units_collected", "Units_requested", "Units_transfused"]
+        ]
+    )
 
 st.subheader("Facility-level supply comparison")
 st.caption(
