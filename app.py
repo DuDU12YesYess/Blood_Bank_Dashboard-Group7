@@ -14,6 +14,7 @@ from data_utils import (
     authenticate_dashboard,
     build_monthly_demand_comparison,
     build_facility_level_comparison,
+    build_monthly_facility_demand_forecast,
     build_historical_quantity_history,
     build_historical_wastage_trends,
     build_inventory_summary,
@@ -597,6 +598,67 @@ else:
     if len(product_forecast) < expected_product_forecasts:
         st.info(
             "Some blood-product months are omitted because matching prior-year "
+            "demand is unavailable."
+        )
+
+st.markdown("**Predicted monthly demand by facility level**")
+st.caption(
+    "Forecast totals are grouped across selected facilities within each level. "
+    "The selected forecast horizon uses matching months from the previous year."
+)
+facility_history, facility_forecast = build_monthly_facility_demand_forecast(
+    filtered_data,
+    forecast_horizon=forecast_horizon,
+)
+facility_level_labels = {
+    "national_blood_centre": "National centre",
+    "district_hospital": "District hospitals",
+    "rural_hospital": "Rural hospitals",
+}
+if facility_forecast.empty:
+    st.info(
+        "Not enough history to forecast by facility level. Matching demand from "
+        "the previous year is required."
+    )
+else:
+    facility_forecast_chart = facility_forecast.pivot(
+        index="period",
+        columns="facility_level",
+        values="forecast_units",
+    ).sort_index()
+    facility_forecast_chart = facility_forecast_chart.rename(
+        columns=facility_level_labels
+    )
+    st.line_chart(facility_forecast_chart)
+
+    facility_forecast_table = facility_forecast.rename(
+        columns={
+            "period": "Forecast month",
+            "facility_level": "Facility level",
+            "forecast_units": "Predicted units",
+            "reference_period": "Based on month",
+        }
+    ).copy()
+    facility_forecast_table["Facility level"] = facility_forecast_table[
+        "Facility level"
+    ].map(
+        lambda level: facility_level_labels.get(
+            level,
+            str(level).replace("_", " ").title(),
+        )
+    )
+    st.dataframe(
+        facility_forecast_table,
+        hide_index=True,
+        use_container_width=True,
+    )
+
+    expected_facility_forecasts = (
+        facility_history["facility_level"].nunique() * forecast_horizon
+    )
+    if len(facility_forecast) < expected_facility_forecasts:
+        st.info(
+            "Some facility-level months are omitted because matching prior-year "
             "demand is unavailable."
         )
 

@@ -12,6 +12,7 @@ from data_utils import (
     build_facility_level_comparison,
     build_historical_quantity_history,
     build_historical_wastage_trends,
+    build_monthly_facility_demand_forecast,
     build_inventory_summary,
     build_monthly_demand_forecast,
     build_monthly_product_demand_forecast,
@@ -331,6 +332,94 @@ class MonthlyDemandForecastTests(unittest.TestCase):
                 },
             ],
         )
+
+    def test_builds_monthly_forecast_for_each_facility_level(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2023] * 3 + [2023] * 3 + [2024] * 3,
+                "month": [3] * 3 + [4] * 3 + [2] * 3,
+                "facility_level": [
+                    "national_blood_centre",
+                    "district_hospital",
+                    "rural_hospital",
+                ]
+                * 3,
+                "units_requested_month": [9, 30, 5, 12, 40, 7, 0, 0, 0],
+            }
+        )
+
+        history, forecast = build_monthly_facility_demand_forecast(
+            data,
+            forecast_horizon=2,
+        )
+
+        self.assertEqual(
+            set(history["facility_level"]),
+            {"national_blood_centre", "district_hospital", "rural_hospital"},
+        )
+        self.assertEqual(
+            forecast[["period", "facility_level", "forecast_units"]].to_dict("records"),
+            [
+                {
+                    "period": pd.Timestamp("2024-03-01"),
+                    "facility_level": "district_hospital",
+                    "forecast_units": 30,
+                },
+                {
+                    "period": pd.Timestamp("2024-03-01"),
+                    "facility_level": "national_blood_centre",
+                    "forecast_units": 9,
+                },
+                {
+                    "period": pd.Timestamp("2024-03-01"),
+                    "facility_level": "rural_hospital",
+                    "forecast_units": 5,
+                },
+                {
+                    "period": pd.Timestamp("2024-04-01"),
+                    "facility_level": "district_hospital",
+                    "forecast_units": 40,
+                },
+                {
+                    "period": pd.Timestamp("2024-04-01"),
+                    "facility_level": "national_blood_centre",
+                    "forecast_units": 12,
+                },
+                {
+                    "period": pd.Timestamp("2024-04-01"),
+                    "facility_level": "rural_hospital",
+                    "forecast_units": 7,
+                },
+            ],
+        )
+
+    def test_facility_level_filter_and_horizon_limit_forecast(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2023, 2023, 2024, 2024],
+                "month": [3, 3, 2, 2],
+                "facility_level": [
+                    "national_blood_centre",
+                    "district_hospital",
+                    "national_blood_centre",
+                    "district_hospital",
+                ],
+                "units_requested_month": [9, 30, 0, 0],
+            }
+        )
+        filtered = filter_dashboard_data(
+            data,
+            facility_levels=["national_blood_centre"],
+        )
+
+        _, forecast = build_monthly_facility_demand_forecast(
+            filtered,
+            forecast_horizon=1,
+        )
+
+        self.assertEqual(len(forecast), 1)
+        self.assertEqual(forecast.iloc[0]["facility_level"], "national_blood_centre")
+        self.assertEqual(forecast.iloc[0]["forecast_units"], 9)
 
     def test_facility_filter_limits_product_forecast_data(self) -> None:
         filtered = filter_dashboard_data(

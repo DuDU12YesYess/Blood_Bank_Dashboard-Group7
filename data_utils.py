@@ -532,6 +532,18 @@ def build_monthly_demand_forecast(
     )
 
 
+def build_monthly_facility_demand_forecast(
+    data: pd.DataFrame,
+    forecast_horizon: int = 3,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Forecast monthly demand by facility level from last year's months."""
+    return _build_monthly_demand_forecast(
+        data,
+        breakdown_column="facility_level",
+        forecast_horizon=forecast_horizon,
+    )
+
+
 def build_monthly_product_demand_forecast(
     data: pd.DataFrame,
     forecast_horizon: int = 3,
