@@ -732,6 +732,73 @@ def build_blood_group_shortage_alerts(
     )
 
 
+def build_demand_supply_comparison(
+    data: pd.DataFrame,
+    demand_forecast: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build monthly totals and group alerts for comparable demand and supply."""
+    alerts = build_blood_group_shortage_alerts(data, demand_forecast)
+    chart_columns = ["Forecast demand", "Estimated supply"]
+    empty_chart = pd.DataFrame(
+        columns=chart_columns,
+        index=pd.DatetimeIndex([], name="period"),
+    )
+    if alerts.empty:
+        return empty_chart, alerts
+
+    comparable_groups = alerts.loc[
+        alerts["estimated_supply_units"].notna(),
+        "blood_group",
+    ]
+    if comparable_groups.empty:
+        return empty_chart, alerts
+
+    supply = data.loc[
+        :,
+        ["year", "month", "blood_group", "units_collected_month"],
+    ].copy()
+    supply["year"] = pd.to_numeric(supply["year"], errors="coerce")
+    supply["month"] = pd.to_numeric(supply["month"], errors="coerce")
+    supply["units_collected_month"] = pd.to_numeric(
+        supply["units_collected_month"],
+        errors="coerce",
+    )
+    supply.loc[supply["units_collected_month"] < 0, "units_collected_month"] = pd.NA
+    supply["period"] = pd.to_datetime(
+        dict(year=supply["year"], month=supply["month"], day=1),
+        errors="coerce",
+    )
+    supply_history = (
+        supply.dropna(subset=["period", "blood_group"])
+        .groupby(["period", "blood_group"])["units_collected_month"]
+        .sum(min_count=1)
+        .rename("estimated_supply_units")
+        .reset_index()
+    )
+    monthly_comparison = demand_forecast.loc[
+        :, ["period", "blood_group", "forecast_units", "reference_period"]
+    ].merge(
+        supply_history.rename(columns={"period": "reference_period"}),
+        on=["reference_period", "blood_group"],
+        how="left",
+    )
+    monthly_comparison = monthly_comparison.loc[
+        monthly_comparison["blood_group"].isin(comparable_groups)
+    ]
+    chart_data = (
+        monthly_comparison.groupby("period")
+        .agg(
+            **{
+                chart_columns[0]: ("forecast_units", "sum"),
+                chart_columns[1]: ("estimated_supply_units", "sum"),
+            }
+        )
+        .sort_index()
+    )
+    chart_data.index.name = "period"
+    return chart_data, alerts
+
+
 def build_monthly_demand_comparison(
     demand_history: pd.DataFrame,
     demand_forecast: pd.DataFrame,

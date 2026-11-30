@@ -12,7 +12,7 @@ from data_utils import (
     aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
-    build_blood_group_shortage_alerts,
+    build_demand_supply_comparison,
     build_monthly_demand_comparison,
     build_facility_level_comparison,
     build_monthly_facility_demand_forecast,
@@ -663,21 +663,48 @@ else:
             "demand is unavailable."
         )
 
-st.subheader("Potential blood shortage alerts")
+st.subheader("Forecast demand vs estimated supply")
 st.caption(
     "Estimated supply repeats units collected in the same months one year earlier. "
-    "Recent shortage rates use reports from the 12 calendar months before the "
-    "forecast begins. Critical: supply covers under 80% of demand or historical "
-    "shortage rate is at least 50%; high: under 100% or at least 25%; watch: "
-    "under 110% or any reported shortage."
+    "The chart and total metrics include groups with complete supply estimates "
+    "for the forecast horizon. Recent shortage rates use reports from the 12 "
+    "calendar months before the forecast begins. Critical: supply covers under "
+    "80% of demand or historical shortage rate is at least 50%; high: under 100% "
+    "or at least 25%; watch: under 110% or any reported shortage."
 )
-shortage_alerts = build_blood_group_shortage_alerts(
+demand_supply_chart, shortage_alerts = build_demand_supply_comparison(
     filtered_data,
     demand_forecast,
 )
 if shortage_alerts.empty:
-    st.info("No blood-group demand forecasts are available for shortage alerts.")
+    st.info("No demand forecasts are available for the demand-supply comparison.")
 else:
+    if demand_supply_chart.empty:
+        st.info(
+            "No blood groups have complete historical supply estimates for the "
+            "selected forecast horizon."
+        )
+    else:
+        st.line_chart(demand_supply_chart)
+
+        comparable_alerts = shortage_alerts.dropna(
+            subset=["estimated_supply_units"]
+        )
+        total_demand = comparable_alerts["forecast_demand_units"].sum()
+        total_supply = comparable_alerts["estimated_supply_units"].sum()
+        total_gap = comparable_alerts["projected_shortage_units"].sum()
+        total_coverage = (
+            total_supply / total_demand * 100 if total_demand > 0 else None
+        )
+        supply_metrics = st.columns(4)
+        supply_metrics[0].metric("Forecast demand", f"{total_demand:,.0f} units")
+        supply_metrics[1].metric("Estimated supply", f"{total_supply:,.0f} units")
+        supply_metrics[2].metric("Projected supply gap", f"{total_gap:,.0f} units")
+        supply_metrics[3].metric(
+            "Supply coverage",
+            f"{total_coverage:.1f}%" if total_coverage is not None else "N/A",
+        )
+
     severity_order = {
         "Critical": 0,
         "High": 1,

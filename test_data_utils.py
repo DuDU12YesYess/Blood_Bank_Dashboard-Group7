@@ -9,6 +9,7 @@ from data_utils import (
     aggregate_monthly_trends,
     authenticate_dashboard,
     build_blood_group_shortage_alerts,
+    build_demand_supply_comparison,
     build_monthly_demand_comparison,
     build_facility_level_comparison,
     build_historical_quantity_history,
@@ -638,6 +639,33 @@ class BloodGroupShortageAlertTests(unittest.TestCase):
         )
         self.assertEqual(o_positive["historical_shortage_rate_pct"], 50)
         self.assertEqual(o_positive["severity"], "Critical")
+
+    def test_comparison_chart_and_totals_use_only_complete_supply_estimates(self) -> None:
+        chart, summary = build_demand_supply_comparison(
+            self.data,
+            self.demand_forecast,
+        )
+        by_group = summary.set_index("blood_group")
+
+        self.assertEqual(
+            chart.index.tolist(),
+            pd.to_datetime(["2024-01-01", "2024-02-01"]).tolist(),
+        )
+        self.assertEqual(chart.loc[pd.Timestamp("2024-01-01"), "Forecast demand"], 200)
+        self.assertEqual(chart.loc[pd.Timestamp("2024-01-01"), "Estimated supply"], 180)
+        self.assertEqual(
+            by_group.loc["B_pos", "severity"],
+            "Insufficient data",
+        )
+
+    def test_empty_forecast_returns_empty_comparison_chart_and_summary(self) -> None:
+        chart, summary = build_demand_supply_comparison(
+            self.data,
+            self.demand_forecast.iloc[0:0],
+        )
+
+        self.assertTrue(chart.empty)
+        self.assertTrue(summary.empty)
 
     def test_requires_supply_and_shortage_history_columns(self) -> None:
         with self.assertRaisesRegex(ValueError, "units_collected_month"):
