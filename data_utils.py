@@ -849,6 +849,68 @@ def build_blood_product_shortage_alerts(
     )
 
 
+def build_blood_collection_recommendations(
+    shortage_alerts: pd.DataFrame,
+) -> pd.DataFrame:
+    """Recommend collection quantities to cover forecast demand not met by supply."""
+    required_columns = {
+        "blood_group",
+        "forecast_demand_units",
+        "estimated_supply_units",
+    }
+    missing = sorted(required_columns.difference(shortage_alerts.columns))
+    if missing:
+        raise ValueError(
+            "Cannot recommend blood collection quantities; missing columns: "
+            + ", ".join(missing)
+        )
+
+    recommendation_columns = [
+        "blood_group",
+        "forecast_demand_units",
+        "estimated_supply_units",
+        "recommended_collection_units",
+        "planning_guidance",
+    ]
+    recommendations = shortage_alerts.loc[
+        :, ["blood_group", "forecast_demand_units", "estimated_supply_units"]
+    ].copy()
+    recommendations["forecast_demand_units"] = pd.to_numeric(
+        recommendations["forecast_demand_units"],
+        errors="coerce",
+    )
+    recommendations["estimated_supply_units"] = pd.to_numeric(
+        recommendations["estimated_supply_units"],
+        errors="coerce",
+    )
+    recommendations["recommended_collection_units"] = (
+        recommendations["forecast_demand_units"]
+        - recommendations["estimated_supply_units"]
+    ).clip(lower=0)
+    recommendations["planning_guidance"] = recommendations.apply(
+        lambda row: (
+            "Review supply estimate"
+            if pd.isna(row["forecast_demand_units"])
+            or pd.isna(row["estimated_supply_units"])
+            else (
+                "Collect the recommended quantity"
+                if row["recommended_collection_units"] > 0
+                else "No additional collection indicated"
+            )
+        ),
+        axis=1,
+    )
+    return (
+        recommendations.reindex(columns=recommendation_columns)
+        .sort_values(
+            ["recommended_collection_units", "blood_group"],
+            ascending=[False, True],
+            na_position="last",
+        )
+        .reset_index(drop=True)
+    )
+
+
 def build_demand_supply_comparison(
     data: pd.DataFrame,
     demand_forecast: pd.DataFrame,
