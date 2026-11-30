@@ -12,6 +12,7 @@ from data_utils import (
     aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_monthly_demand_comparison,
     build_facility_level_comparison,
     build_historical_quantity_history,
     build_historical_wastage_trends,
@@ -597,6 +598,84 @@ else:
         st.info(
             "Some blood-product months are omitted because matching prior-year "
             "demand is unavailable."
+        )
+
+st.subheader("Forecast vs historical demand comparison")
+st.caption(
+    "The comparison uses the 12 calendar months before the first forecast month. "
+    "For each blood group, the historical baseline is its average monthly demand "
+    "across reported months in that window, projected across the available "
+    "forecast months. Change is forecast minus baseline; percentage change is "
+    "calculated against the baseline."
+)
+comparison_chart, comparison_summary = build_monthly_demand_comparison(
+    demand_history,
+    demand_forecast,
+)
+if demand_forecast.empty:
+    st.info("No forecast months are available to compare with historical demand.")
+else:
+    st.line_chart(comparison_chart)
+    comparable_summary = comparison_summary.dropna(subset=["baseline_units"])
+    if comparable_summary.empty:
+        st.info(
+            "No reported historical demand is available in the 12-month comparison "
+            "window for the forecasted blood groups."
+        )
+    else:
+        total_forecast = comparable_summary["forecast_units"].sum()
+        total_baseline = comparable_summary["baseline_units"].sum()
+        total_change = total_forecast - total_baseline
+        total_change_pct = (
+            total_change / total_baseline * 100 if total_baseline > 0 else None
+        )
+
+        comparison_metrics = st.columns(4)
+        comparison_metrics[0].metric(
+            "Forecast units",
+            f"{total_forecast:,.0f}",
+        )
+        comparison_metrics[1].metric(
+            "Historical baseline",
+            f"{total_baseline:,.1f}",
+        )
+        comparison_metrics[2].metric(
+            "Change in units",
+            f"{total_change:+,.1f}",
+        )
+        comparison_metrics[3].metric(
+            "Change vs baseline",
+            f"{total_change_pct:+.1f}%" if total_change_pct is not None else "N/A",
+        )
+
+    comparison_table = comparison_summary.rename(
+        columns={
+            "blood_group": "Blood group",
+            "historical_months": "Observed historical months",
+            "historical_average_monthly_units": "Historical monthly average",
+            "forecast_months": "Forecast months",
+            "forecast_units": "Forecast units",
+            "baseline_units": "Historical baseline units",
+            "change_units": "Change in units",
+            "change_pct": "Change vs baseline (%)",
+        }
+    )
+    st.dataframe(
+        comparison_table,
+        hide_index=True,
+        use_container_width=True,
+    )
+    st.download_button(
+        "Download demand comparison",
+        data=comparison_table.to_csv(index=False).encode("utf-8"),
+        file_name="blood_demand_comparison.csv",
+        mime="text/csv",
+    )
+    if comparison_summary["baseline_units"].isna().any():
+        st.info(
+            "Forecasted blood groups without reported demand in the comparison "
+            "window are shown without a historical baseline and excluded from "
+            "the overall metrics."
         )
 
 st.subheader("Historical collection and transfusion quantities")

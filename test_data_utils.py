@@ -8,6 +8,7 @@ from data_utils import (
     aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_monthly_demand_comparison,
     build_facility_level_comparison,
     build_historical_quantity_history,
     build_historical_wastage_trends,
@@ -393,6 +394,75 @@ class MonthlyDemandForecastTests(unittest.TestCase):
     def test_requires_monthly_demand_columns(self) -> None:
         with self.assertRaisesRegex(ValueError, "units_requested_month"):
             build_monthly_demand_forecast(pd.DataFrame())
+
+
+class MonthlyDemandComparisonTests(unittest.TestCase):
+    def test_compares_forecast_with_the_trailing_12_month_average(self) -> None:
+        history = pd.DataFrame(
+            {
+                "period": pd.to_datetime(
+                    ["2023-12-01", "2024-01-01", "2024-02-01", "2024-12-01"]
+                ),
+                "blood_group": ["O_pos", "O_pos", "O_pos", "O_pos"],
+                "units_requested_month": [100, 10, 20, 30],
+            }
+        )
+        forecast = pd.DataFrame(
+            {
+                "period": pd.to_datetime(["2025-01-01", "2025-02-01"]),
+                "blood_group": ["O_pos", "O_pos"],
+                "forecast_units": [40, 50],
+            }
+        )
+
+        chart, summary = build_monthly_demand_comparison(history, forecast)
+
+        self.assertEqual(
+            chart.index.tolist(),
+            pd.to_datetime(
+                ["2024-01-01", "2024-02-01", "2024-12-01", "2025-01-01", "2025-02-01"]
+            ).tolist(),
+        )
+        self.assertEqual(summary.iloc[0]["historical_months"], 3)
+        self.assertEqual(summary.iloc[0]["historical_average_monthly_units"], 20)
+        self.assertEqual(summary.iloc[0]["forecast_units"], 90)
+        self.assertEqual(summary.iloc[0]["baseline_units"], 40)
+        self.assertEqual(summary.iloc[0]["change_units"], 50)
+        self.assertEqual(summary.iloc[0]["change_pct"], 125)
+
+    def test_percentage_change_is_undefined_for_zero_historical_baseline(self) -> None:
+        history = pd.DataFrame(
+            {
+                "period": pd.to_datetime(["2024-12-01"]),
+                "blood_group": ["A_pos"],
+                "units_requested_month": [0],
+            }
+        )
+        forecast = pd.DataFrame(
+            {
+                "period": pd.to_datetime(["2025-01-01"]),
+                "blood_group": ["A_pos"],
+                "forecast_units": [10],
+            }
+        )
+
+        _, summary = build_monthly_demand_comparison(history, forecast)
+
+        self.assertEqual(summary.iloc[0]["change_units"], 10)
+        self.assertTrue(pd.isna(summary.iloc[0]["change_pct"]))
+
+    def test_empty_forecast_returns_empty_comparison_frames(self) -> None:
+        history = pd.DataFrame(
+            columns=["period", "blood_group", "units_requested_month"]
+        )
+        forecast = pd.DataFrame(
+            columns=["period", "blood_group", "forecast_units"]
+        )
+
+        chart, summary = build_monthly_demand_comparison(history, forecast)
+
+        self.assertTrue(chart.empty)
+        self.assertTrue(summary.empty)
 
 
 class WastageComparisonTests(unittest.TestCase):

@@ -544,6 +544,94 @@ def build_monthly_product_demand_forecast(
     )
 
 
+def build_monthly_demand_comparison(
+    demand_history: pd.DataFrame,
+    demand_forecast: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Compare forecast demand with the trailing 12-month historical baseline."""
+    history_columns = {"period", "blood_group", "units_requested_month"}
+    forecast_columns = {"period", "blood_group", "forecast_units"}
+    missing_history = sorted(history_columns.difference(demand_history.columns))
+    missing_forecast = sorted(forecast_columns.difference(demand_forecast.columns))
+    if missing_history or missing_forecast:
+        missing = sorted(set(missing_history + missing_forecast))
+        raise ValueError(
+            "Cannot compare monthly demand; missing columns: " + ", ".join(missing)
+        )
+
+    chart_columns = ["Historical demand", "Forecast demand"]
+    summary_columns = [
+        "blood_group",
+        "historical_months",
+        "historical_average_monthly_units",
+        "forecast_months",
+        "forecast_units",
+        "baseline_units",
+        "change_units",
+        "change_pct",
+    ]
+    if demand_forecast.empty:
+        return (
+            pd.DataFrame(columns=chart_columns, index=pd.DatetimeIndex([], name="period")),
+            pd.DataFrame(columns=summary_columns),
+        )
+
+    first_forecast_period = demand_forecast["period"].min()
+    window_start = first_forecast_period - pd.DateOffset(months=12)
+    comparison_history = demand_history.loc[
+        demand_history["period"].ge(window_start)
+        & demand_history["period"].lt(first_forecast_period)
+    ]
+
+    historical_monthly = (
+        comparison_history.groupby("period")["units_requested_month"]
+        .sum(min_count=1)
+        .rename(chart_columns[0])
+    )
+    forecast_monthly = (
+        demand_forecast.groupby("period")["forecast_units"]
+        .sum(min_count=1)
+        .rename(chart_columns[1])
+    )
+    chart_data = pd.concat([historical_monthly, forecast_monthly], axis=1).sort_index()
+    chart_data.index.name = "period"
+
+    historical_summary = (
+        comparison_history.groupby("blood_group")
+        .agg(
+            historical_months=("period", "nunique"),
+            historical_units=("units_requested_month", "sum"),
+        )
+    )
+    historical_summary["historical_average_monthly_units"] = (
+        historical_summary["historical_units"]
+        / historical_summary["historical_months"]
+    )
+    forecast_summary = (
+        demand_forecast.groupby("blood_group")
+        .agg(
+            forecast_months=("period", "nunique"),
+            forecast_units=("forecast_units", "sum"),
+        )
+    )
+    summary = forecast_summary.join(historical_summary, how="left")
+    summary["historical_months"] = summary["historical_months"].astype("Int64")
+    summary["baseline_units"] = (
+        summary["historical_average_monthly_units"] * summary["forecast_months"]
+    )
+    summary["change_units"] = summary["forecast_units"] - summary["baseline_units"]
+    summary["change_pct"] = (
+        summary["change_units"] / summary["baseline_units"] * 100
+    ).where(summary["baseline_units"] > 0)
+    summary = (
+        summary.reset_index()
+        .reindex(columns=summary_columns)
+        .sort_values("blood_group")
+        .reset_index(drop=True)
+    )
+    return chart_data, summary
+
+
 def build_facility_level_comparison(data: pd.DataFrame) -> pd.DataFrame:
     """Summarize and compare blood supply indicators by facility level."""
     required_columns = {
