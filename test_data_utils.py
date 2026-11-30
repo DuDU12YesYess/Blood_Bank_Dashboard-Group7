@@ -12,6 +12,7 @@ from data_utils import (
     build_inventory_summary,
     classify_availability,
     filter_dashboard_data,
+    total_expired_units,
 )
 
 
@@ -191,6 +192,44 @@ class InventorySummaryTests(unittest.TestCase):
             filter_dashboard_data(self.data)
         )
         self.assertEqual(len(summary), 3)
+
+
+class ExpiredUnitsTotalTests(unittest.TestCase):
+    def test_sums_expired_units_from_filtered_inventory(self) -> None:
+        data = pd.DataFrame(
+            {
+                "facility_id": ["BB_001", "BB_002"],
+                "units_expired": [4, 7],
+            }
+        )
+        filtered = filter_dashboard_data(data, facility_ids=["BB_001"])
+
+        self.assertEqual(total_expired_units(filtered), 4)
+
+    def test_empty_inventory_reports_zero_expired_units(self) -> None:
+        data = pd.DataFrame({"units_expired": pd.Series(dtype="float64")})
+
+        self.assertEqual(total_expired_units(data), 0)
+
+    def test_no_matching_filters_report_zero_expired_units(self) -> None:
+        data = pd.DataFrame(
+            {
+                "facility_id": ["BB_001"],
+                "units_expired": [5],
+            }
+        )
+        filtered = filter_dashboard_data(data, facility_ids=[])
+
+        self.assertEqual(total_expired_units(filtered), 0)
+
+    def test_zero_and_invalid_expiry_values_report_zero(self) -> None:
+        data = pd.DataFrame({"units_expired": [0, None, "invalid"]})
+
+        self.assertEqual(total_expired_units(data), 0)
+
+    def test_missing_expiry_column_raises_a_clear_error(self) -> None:
+        with self.assertRaisesRegex(ValueError, "units_expired"):
+            total_expired_units(pd.DataFrame())
 
 
 class FilterDashboardDataTests(unittest.TestCase):

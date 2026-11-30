@@ -19,6 +19,7 @@ from data_utils import (
     load_remote_data,
     load_uploaded_data,
     profile_data,
+    total_expired_units,
     validate_dashboard_columns,
 )
 
@@ -189,15 +190,16 @@ filtered_data = filter_dashboard_data(
     months=selected_months,
 )
 
+expired_units = total_expired_units(filtered_data)
 if filtered_data.empty:
     st.warning("No records match the selected filters.")
+    st.metric("Expired units", f"{expired_units:,}")
     st.stop()
 
 # The cards summarize only rows that passed every selected filter.
 requested_units = int(filtered_data["units_requested_month"].sum())
 collected_units = int(filtered_data["units_collected_month"].sum())
 transfused_units = int(filtered_data["units_transfused"].sum())
-expired_units = int(filtered_data["units_expired"].sum())
 shortage_rate = filtered_data["shortage_in_last_month"].mean() * 100
 
 metric_columns = st.columns(5)

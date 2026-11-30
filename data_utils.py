@@ -475,6 +475,15 @@ def build_inventory_summary(data: pd.DataFrame) -> pd.DataFrame:
     return summary
 
 
+def total_expired_units(data: pd.DataFrame) -> int:
+    """Return the total expired units, treating missing or invalid values as zero."""
+    if "units_expired" not in data.columns:
+        raise ValueError(
+            "Cannot calculate expired units; missing column: units_expired"
+        )
+    return int(pd.to_numeric(data["units_expired"], errors="coerce").sum())
+
+
 def profile_data(data: pd.DataFrame) -> pd.DataFrame:
     """Return a compact per-column inspection table."""
     return pd.DataFrame(
