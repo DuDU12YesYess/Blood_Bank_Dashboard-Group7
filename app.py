@@ -13,6 +13,7 @@ from data_utils import (
     authenticate_dashboard,
     build_facility_level_comparison,
     build_historical_quantity_history,
+    build_historical_wastage_trends,
     build_inventory_summary,
     clean_data,
     filter_dashboard_data,
@@ -194,6 +195,8 @@ expired_units = total_expired_units(filtered_data)
 if filtered_data.empty:
     st.warning("No records match the selected filters.")
     st.metric("Expired units", f"{expired_units:,}")
+    st.subheader("Historical blood wastage trends")
+    st.info("No historical wastage records match the selected filters.")
     st.stop()
 
 # The cards summarize only rows that passed every selected filter.
@@ -371,6 +374,65 @@ else:
             }
         )
         st.line_chart(supply_demand_trends)
+
+st.subheader("Historical blood wastage trends")
+st.caption(
+    "Monthly expired units by blood group and facility. The selected Year and "
+    "Month filters in the sidebar apply to these trends and rankings."
+)
+(
+    wastage_by_blood_group,
+    wastage_by_facility,
+    facility_wastage_ranking,
+) = build_historical_wastage_trends(filtered_data)
+
+has_blood_group_wastage = wastage_by_blood_group["units_expired"].notna().any()
+has_facility_wastage = wastage_by_facility["units_expired"].notna().any()
+if not has_blood_group_wastage and not has_facility_wastage:
+    st.info("No historical wastage data is available for the selected filters.")
+else:
+    blood_group_chart, facility_chart = st.columns(2)
+    with blood_group_chart:
+        st.markdown("**Monthly expired units by blood group**")
+        if has_blood_group_wastage:
+            blood_group_trends = wastage_by_blood_group.pivot(
+                index="period",
+                columns="blood_group",
+                values="units_expired",
+            ).sort_index()
+            st.line_chart(blood_group_trends)
+        else:
+            st.info("No blood-group wastage data is available for these filters.")
+
+    with facility_chart:
+        st.markdown("**Monthly expired units by facility**")
+        if not has_facility_wastage:
+            st.info("No facility-level wastage data is available for these filters.")
+        else:
+            top_facility_ids = facility_wastage_ranking.head(10)["facility_id"]
+            facility_trends = wastage_by_facility.loc[
+                wastage_by_facility["facility_id"].isin(top_facility_ids)
+            ]
+            st.caption("Showing the 10 facilities with the highest total wastage.")
+            facility_chart_data = facility_trends.pivot(
+                index="period",
+                columns="facility_id",
+                values="units_expired",
+            ).sort_index()
+            st.line_chart(facility_chart_data)
+
+    if facility_wastage_ranking.empty:
+        st.info("No facility-level wastage totals are available for ranking.")
+    else:
+        st.markdown("**Facilities ranked by total expired units**")
+        ranking_table = facility_wastage_ranking.head(10).rename(
+            columns={
+                "rank": "Rank",
+                "facility_id": "Facility",
+                "units_expired": "Expired units",
+            }
+        )
+        st.dataframe(ranking_table, hide_index=True, use_container_width=True)
 
 st.subheader("Historical collection and transfusion quantities")
 st.caption(

@@ -9,6 +9,7 @@ from data_utils import (
     authenticate_dashboard,
     build_facility_level_comparison,
     build_historical_quantity_history,
+    build_historical_wastage_trends,
     build_inventory_summary,
     classify_availability,
     filter_dashboard_data,
@@ -101,6 +102,124 @@ class HistoricalQuantityHistoryTests(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history.iloc[0]["units_collected_month"], 10)
         self.assertEqual(history.iloc[0]["units_transfused"], 8)
+
+
+class HistoricalWastageTrendTests(unittest.TestCase):
+    def test_sidebar_time_filters_limit_the_wastage_trends(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2024, 2024],
+                "month": [1, 2],
+                "blood_group": ["O_pos", "O_pos"],
+                "facility_id": ["BB_001", "BB_001"],
+                "units_expired": [3, 8],
+            }
+        )
+        filtered = filter_dashboard_data(data, years=[2024], months=[2])
+
+        by_group, by_facility, ranking = build_historical_wastage_trends(filtered)
+
+        self.assertEqual(by_group["period"].tolist(), [pd.Timestamp("2024-02-01")])
+        self.assertEqual(by_group["units_expired"].tolist(), [8])
+        self.assertEqual(by_facility["units_expired"].tolist(), [8])
+        self.assertEqual(ranking["units_expired"].tolist(), [8])
+
+    def test_builds_monthly_trends_by_blood_group_and_facility(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2025, 2024, 2024, 2024],
+                "month": [1, 2, 1, 1],
+                "blood_group": ["O_pos", "A_pos", "O_pos", "O_pos"],
+                "facility_id": ["BB_002", "BB_001", "BB_001", "BB_001"],
+                "units_expired": [5, 3, 2, 4],
+            }
+        )
+
+        by_group, by_facility, ranking = build_historical_wastage_trends(data)
+
+        self.assertEqual(
+            by_group[["period", "blood_group", "units_expired"]].to_dict("records"),
+            [
+                {
+                    "period": pd.Timestamp("2024-01-01"),
+                    "blood_group": "O_pos",
+                    "units_expired": 6,
+                },
+                {
+                    "period": pd.Timestamp("2024-02-01"),
+                    "blood_group": "A_pos",
+                    "units_expired": 3,
+                },
+                {
+                    "period": pd.Timestamp("2025-01-01"),
+                    "blood_group": "O_pos",
+                    "units_expired": 5,
+                },
+            ],
+        )
+        self.assertEqual(
+            by_facility[["period", "facility_id", "units_expired"]].to_dict("records"),
+            [
+                {
+                    "period": pd.Timestamp("2024-01-01"),
+                    "facility_id": "BB_001",
+                    "units_expired": 6,
+                },
+                {
+                    "period": pd.Timestamp("2024-02-01"),
+                    "facility_id": "BB_001",
+                    "units_expired": 3,
+                },
+                {
+                    "period": pd.Timestamp("2025-01-01"),
+                    "facility_id": "BB_002",
+                    "units_expired": 5,
+                },
+            ],
+        )
+        self.assertEqual(ranking["facility_id"].tolist(), ["BB_001", "BB_002"])
+        self.assertEqual(ranking["units_expired"].tolist(), [9, 5])
+        self.assertEqual(ranking["rank"].tolist(), [1, 2])
+
+    def test_ignores_invalid_periods_and_preserves_zero_wastage(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2024, 2024],
+                "month": [1, 13],
+                "blood_group": ["O_pos", "A_pos"],
+                "facility_id": ["BB_001", "BB_002"],
+                "units_expired": [0, 7],
+            }
+        )
+
+        by_group, by_facility, ranking = build_historical_wastage_trends(data)
+
+        self.assertEqual(len(by_group), 1)
+        self.assertEqual(len(by_facility), 1)
+        self.assertEqual(by_group.iloc[0]["units_expired"], 0)
+        self.assertEqual(ranking["facility_id"].tolist(), ["BB_001"])
+        self.assertEqual(ranking.iloc[0]["units_expired"], 0)
+
+    def test_returns_empty_trends_when_no_valid_history_exists(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2024],
+                "month": [13],
+                "blood_group": ["O_pos"],
+                "facility_id": ["BB_001"],
+                "units_expired": [3],
+            }
+        )
+
+        by_group, by_facility, ranking = build_historical_wastage_trends(data)
+
+        self.assertTrue(by_group.empty)
+        self.assertTrue(by_facility.empty)
+        self.assertTrue(ranking.empty)
+
+    def test_requires_historical_wastage_columns(self) -> None:
+        with self.assertRaisesRegex(ValueError, "units_expired"):
+            build_historical_wastage_trends(pd.DataFrame())
 
 
 class FacilityLevelComparisonTests(unittest.TestCase):

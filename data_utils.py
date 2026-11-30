@@ -240,6 +240,74 @@ def aggregate_monthly_trends(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def build_historical_wastage_trends(
+    data: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Build monthly expired-unit trends and rank facilities by total wastage."""
+    required_columns = {
+        "year",
+        "month",
+        "blood_group",
+        "facility_id",
+        "units_expired",
+    }
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot build historical wastage trends; missing columns: "
+            + ", ".join(missing)
+        )
+
+    wastage = data.loc[
+        :, ["year", "month", "blood_group", "facility_id", "units_expired"]
+    ].copy()
+    for column in ("year", "month", "units_expired"):
+        wastage[column] = pd.to_numeric(wastage[column], errors="coerce")
+
+    wastage["period"] = pd.to_datetime(
+        dict(
+            year=wastage["year"],
+            month=wastage["month"],
+            day=1,
+        ),
+        errors="coerce",
+    )
+    wastage = wastage.dropna(subset=["period"])
+
+    group_trends = (
+        wastage.groupby(
+            ["period", "blood_group"],
+            as_index=False,
+            dropna=True,
+        )["units_expired"]
+        .sum(min_count=1)
+        .sort_values(["period", "blood_group"])
+        .reset_index(drop=True)
+    )
+    facility_trends = (
+        wastage.groupby(
+            ["period", "facility_id"],
+            as_index=False,
+            dropna=True,
+        )["units_expired"]
+        .sum(min_count=1)
+        .sort_values(["period", "facility_id"])
+        .reset_index(drop=True)
+    )
+    facility_ranking = (
+        facility_trends.groupby("facility_id", as_index=False)["units_expired"]
+        .sum(min_count=1)
+        .dropna(subset=["units_expired"])
+        .sort_values(
+            ["units_expired", "facility_id"],
+            ascending=[False, True],
+        )
+        .reset_index(drop=True)
+    )
+    facility_ranking.insert(0, "rank", range(1, len(facility_ranking) + 1))
+    return group_trends, facility_trends, facility_ranking
+
+
 def build_historical_quantity_history(data: pd.DataFrame) -> pd.DataFrame:
     """Build separate monthly collection and transfusion totals for history review."""
     required_columns = {
