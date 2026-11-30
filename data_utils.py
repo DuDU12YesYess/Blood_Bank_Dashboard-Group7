@@ -240,6 +240,69 @@ def aggregate_monthly_trends(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def aggregate_wastage_comparison(
+    data: pd.DataFrame,
+    period_granularity: str = "Month",
+) -> pd.DataFrame:
+    """Compare expired and TTI-discarded units by month, quarter, or year."""
+    required_columns = {"year", "month", "units_expired"}
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot compare blood wastage; missing columns: " + ", ".join(missing)
+        )
+    if period_granularity not in {"Month", "Quarter", "Year"}:
+        raise ValueError(
+            "Period granularity must be Month, Quarter, or Year."
+        )
+
+    comparison = data.loc[:, ["year", "month", "units_expired"]].copy()
+    if "units_discarded_tti" in data.columns:
+        comparison["units_discarded_tti"] = data["units_discarded_tti"]
+    else:
+        comparison["units_discarded_tti"] = pd.NA
+
+    for column in ("year", "month", "units_expired", "units_discarded_tti"):
+        comparison[column] = pd.to_numeric(comparison[column], errors="coerce")
+
+    comparison["period"] = pd.to_datetime(
+        dict(
+            year=comparison["year"],
+            month=comparison["month"],
+            day=1,
+        ),
+        errors="coerce",
+    )
+    comparison = comparison.dropna(subset=["period"])
+
+    if period_granularity == "Quarter":
+        period_month = ((comparison["period"].dt.month - 1) // 3) * 3 + 1
+        comparison["period"] = pd.to_datetime(
+            dict(
+                year=comparison["period"].dt.year,
+                month=period_month,
+                day=1,
+            )
+        )
+    elif period_granularity == "Year":
+        comparison["period"] = pd.to_datetime(
+            dict(
+                year=comparison["period"].dt.year,
+                month=1,
+                day=1,
+            )
+        )
+
+    return (
+        comparison.groupby("period", as_index=False)[
+            ["units_expired", "units_discarded_tti"]
+        ]
+        .sum(min_count=1)
+        .sort_values("period")
+        .reset_index(drop=True)
+    )
+
+
 def build_historical_wastage_trends(
     data: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:

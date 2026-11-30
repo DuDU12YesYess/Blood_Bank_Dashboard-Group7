@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from data_utils import (
+    aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
     build_facility_level_comparison,
@@ -195,8 +196,8 @@ expired_units = total_expired_units(filtered_data)
 if filtered_data.empty:
     st.warning("No records match the selected filters.")
     st.metric("Expired units", f"{expired_units:,}")
-    st.subheader("Historical blood wastage trends")
-    st.info("No historical wastage records match the selected filters.")
+    st.subheader("Blood wastage comparison")
+    st.info("No wastage records match the selected filters.")
     st.stop()
 
 # The cards summarize only rows that passed every selected filter.
@@ -433,6 +434,61 @@ else:
             }
         )
         st.dataframe(ranking_table, hide_index=True, use_container_width=True)
+
+st.subheader("Blood wastage comparison")
+st.caption(
+    "Compare expired units with TTI-related discarded units. Sidebar Year and "
+    "Month filters select the records included in each period."
+)
+period_granularity = st.selectbox(
+    "Compare by time period",
+    ("Month", "Quarter", "Year"),
+    key="wastage_comparison_period",
+)
+wastage_comparison = aggregate_wastage_comparison(
+    filtered_data,
+    period_granularity=period_granularity,
+)
+
+comparison_series = wastage_comparison.set_index("period")[
+    ["units_expired", "units_discarded_tti"]
+].rename(
+    columns={
+        "units_expired": "Expired units",
+        "units_discarded_tti": "Discarded units (TTI)",
+    }
+)
+if comparison_series.notna().any().any():
+    st.line_chart(comparison_series)
+    comparison_table = wastage_comparison.copy()
+    if period_granularity == "Quarter":
+        comparison_table["period"] = (
+            comparison_table["period"]
+            .dt.to_period("Q")
+            .astype(str)
+            .str.replace("Q", " Q", regex=False)
+        )
+    elif period_granularity == "Year":
+        comparison_table["period"] = comparison_table["period"].dt.year.astype(str)
+    else:
+        comparison_table["period"] = comparison_table["period"].dt.strftime("%Y-%m")
+    comparison_table = comparison_table.rename(
+        columns={
+            "period": "Period",
+            "units_expired": "Expired units",
+            "units_discarded_tti": "Discarded units (TTI)",
+        }
+    )
+    st.dataframe(comparison_table, hide_index=True, use_container_width=True)
+else:
+    st.info("No expired or discarded quantity data is available for this period.")
+
+if "units_discarded_tti" not in filtered_data.columns:
+    st.info(
+        "This dataset does not include TTI-related discarded-unit quantities."
+    )
+elif not wastage_comparison["units_discarded_tti"].notna().any():
+    st.info("No TTI-related discarded-unit quantities are available for this period.")
 
 st.subheader("Historical collection and transfusion quantities")
 st.caption(

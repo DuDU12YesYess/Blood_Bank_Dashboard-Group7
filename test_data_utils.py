@@ -5,6 +5,7 @@ import unittest
 import pandas as pd
 
 from data_utils import (
+    aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
     build_facility_level_comparison,
@@ -220,6 +221,107 @@ class HistoricalWastageTrendTests(unittest.TestCase):
     def test_requires_historical_wastage_columns(self) -> None:
         with self.assertRaisesRegex(ValueError, "units_expired"):
             build_historical_wastage_trends(pd.DataFrame())
+
+
+class WastageComparisonTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.data = pd.DataFrame(
+            {
+                "year": [2024, 2024, 2024, 2025],
+                "month": [1, 2, 3, 1],
+                "units_expired": [2, 4, 6, 8],
+                "units_discarded_tti": [1, 3, 5, 7],
+            }
+        )
+
+    def test_compares_expired_and_discarded_units_by_month(self) -> None:
+        comparison = aggregate_wastage_comparison(self.data)
+
+        self.assertEqual(
+            comparison["period"].tolist(),
+            [
+                pd.Timestamp("2024-01-01"),
+                pd.Timestamp("2024-02-01"),
+                pd.Timestamp("2024-03-01"),
+                pd.Timestamp("2025-01-01"),
+            ],
+        )
+        self.assertEqual(comparison["units_expired"].tolist(), [2, 4, 6, 8])
+        self.assertEqual(comparison["units_discarded_tti"].tolist(), [1, 3, 5, 7])
+
+    def test_aggregates_comparison_by_quarter_and_year(self) -> None:
+        quarterly = aggregate_wastage_comparison(
+            self.data,
+            period_granularity="Quarter",
+        )
+        yearly = aggregate_wastage_comparison(
+            self.data,
+            period_granularity="Year",
+        )
+
+        self.assertEqual(
+            quarterly["period"].tolist(),
+            [pd.Timestamp("2024-01-01"), pd.Timestamp("2025-01-01")],
+        )
+        self.assertEqual(quarterly["units_expired"].tolist(), [12, 8])
+        self.assertEqual(quarterly["units_discarded_tti"].tolist(), [9, 7])
+        self.assertEqual(
+            yearly["period"].tolist(),
+            [pd.Timestamp("2024-01-01"), pd.Timestamp("2025-01-01")],
+        )
+        self.assertEqual(yearly["units_expired"].tolist(), [12, 8])
+        self.assertEqual(yearly["units_discarded_tti"].tolist(), [9, 7])
+
+    def test_applies_existing_year_and_month_filters(self) -> None:
+        filtered = filter_dashboard_data(
+            self.data,
+            years=[2024],
+            months=[2, 3],
+        )
+
+        comparison = aggregate_wastage_comparison(filtered)
+
+        self.assertEqual(comparison["units_expired"].tolist(), [4, 6])
+        self.assertEqual(comparison["units_discarded_tti"].tolist(), [3, 5])
+
+    def test_handles_missing_discard_data_without_fabricating_zeroes(self) -> None:
+        data = self.data.drop(columns=["units_discarded_tti"])
+
+        comparison = aggregate_wastage_comparison(data)
+
+        self.assertEqual(comparison["units_expired"].tolist(), [2, 4, 6, 8])
+        self.assertTrue(comparison["units_discarded_tti"].isna().all())
+
+    def test_returns_empty_comparison_for_empty_filtered_data(self) -> None:
+        data = self.data.iloc[0:0]
+
+        comparison = aggregate_wastage_comparison(data)
+
+        self.assertTrue(comparison.empty)
+        self.assertEqual(
+            comparison.columns.tolist(),
+            ["period", "units_expired", "units_discarded_tti"],
+        )
+
+    def test_ignores_invalid_months_and_preserves_zero_values(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2024, 2024],
+                "month": [1, 13],
+                "units_expired": [0, 9],
+                "units_discarded_tti": [0, 5],
+            }
+        )
+
+        comparison = aggregate_wastage_comparison(data)
+
+        self.assertEqual(len(comparison), 1)
+        self.assertEqual(comparison.iloc[0]["units_expired"], 0)
+        self.assertEqual(comparison.iloc[0]["units_discarded_tti"], 0)
+
+    def test_rejects_unknown_period_granularity(self) -> None:
+        with self.assertRaisesRegex(ValueError, "granularity"):
+            aggregate_wastage_comparison(self.data, period_granularity="Week")
 
 
 class FacilityLevelComparisonTests(unittest.TestCase):
