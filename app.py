@@ -16,6 +16,7 @@ from data_utils import (
     build_historical_quantity_history,
     build_historical_wastage_trends,
     build_inventory_summary,
+    build_monthly_demand_forecast,
     clean_data,
     filter_dashboard_data,
     load_remote_data,
@@ -198,6 +199,8 @@ if filtered_data.empty:
     st.metric("Expired units", f"{expired_units:,}")
     st.subheader("Blood wastage comparison")
     st.info("No wastage records match the selected filters.")
+    st.subheader("Monthly blood demand forecast")
+    st.info("No historical demand matches the selected filters.")
     st.stop()
 
 # The cards summarize only rows that passed every selected filter.
@@ -489,6 +492,69 @@ if "units_discarded_tti" not in filtered_data.columns:
     )
 elif not wastage_comparison["units_discarded_tti"].notna().any():
     st.info("No TTI-related discarded-unit quantities are available for this period.")
+
+st.subheader("Monthly blood demand forecast")
+st.caption(
+    "Forecasts use monthly requested units by blood group. Each forecast month "
+    "uses that group's demand from the same month in the previous year."
+)
+forecast_horizon = st.selectbox(
+    "Forecast horizon",
+    (3, 6, 12),
+    format_func=lambda months: f"{months} months",
+    key="blood_demand_forecast_horizon",
+)
+demand_history, demand_forecast = build_monthly_demand_forecast(
+    filtered_data,
+    forecast_horizon=forecast_horizon,
+)
+
+history_chart, forecast_chart = st.columns(2)
+with history_chart:
+    st.markdown("**Historical monthly demand**")
+    if demand_history.empty:
+        st.info("No valid monthly demand history is available.")
+    else:
+        history_chart_data = demand_history.pivot(
+            index="period",
+            columns="blood_group",
+            values="units_requested_month",
+        ).sort_index()
+        st.line_chart(history_chart_data)
+
+with forecast_chart:
+    st.markdown("**Predicted monthly demand**")
+    if demand_forecast.empty:
+        st.info(
+            "Not enough history for a seasonal forecast. Matching demand from "
+            "the previous year is required."
+        )
+    else:
+        forecast_chart_data = demand_forecast.pivot(
+            index="period",
+            columns="blood_group",
+            values="forecast_units",
+        ).sort_index()
+        st.line_chart(forecast_chart_data)
+
+        forecast_table = demand_forecast.rename(
+            columns={
+                "period": "Forecast month",
+                "blood_group": "Blood group",
+                "forecast_units": "Predicted units",
+                "reference_period": "Based on month",
+            }
+        )
+        st.dataframe(forecast_table, hide_index=True, use_container_width=True)
+
+    expected_forecasts = (
+        demand_history["blood_group"].nunique() * forecast_horizon
+    )
+    if 0 < len(demand_forecast) < expected_forecasts:
+        st.info(
+            "Some blood-group months are omitted because matching prior-year "
+            "demand is unavailable."
+        )
 
 st.subheader("Historical collection and transfusion quantities")
 st.caption(

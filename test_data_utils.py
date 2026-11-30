@@ -12,6 +12,7 @@ from data_utils import (
     build_historical_quantity_history,
     build_historical_wastage_trends,
     build_inventory_summary,
+    build_monthly_demand_forecast,
     classify_availability,
     filter_dashboard_data,
     total_expired_units,
@@ -221,6 +222,113 @@ class HistoricalWastageTrendTests(unittest.TestCase):
     def test_requires_historical_wastage_columns(self) -> None:
         with self.assertRaisesRegex(ValueError, "units_expired"):
             build_historical_wastage_trends(pd.DataFrame())
+
+
+class MonthlyDemandForecastTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.data = pd.DataFrame(
+            {
+                "year": [2023, 2023, 2023, 2023, 2023, 2024, 2024, 2024],
+                "month": [1, 1, 2, 3, 4, 1, 2, 2],
+                "blood_group": [
+                    "O_pos",
+                    "O_pos",
+                    "O_pos",
+                    "O_pos",
+                    "O_pos",
+                    "O_pos",
+                    "O_pos",
+                    "A_pos",
+                ],
+                "units_requested_month": [10, 5, 20, 30, 40, 15, 25, 50],
+            }
+        )
+
+    def test_aggregates_history_and_forecasts_by_blood_group(self) -> None:
+        history, forecast = build_monthly_demand_forecast(
+            self.data,
+            forecast_horizon=2,
+        )
+
+        january_history = history.loc[
+            history["period"].eq(pd.Timestamp("2023-01-01"))
+            & history["blood_group"].eq("O_pos"),
+            "units_requested_month",
+        ]
+        self.assertEqual(january_history.tolist(), [15])
+        self.assertEqual(
+            forecast[["period", "blood_group", "forecast_units"]].to_dict("records"),
+            [
+                {
+                    "period": pd.Timestamp("2024-03-01"),
+                    "blood_group": "O_pos",
+                    "forecast_units": 30,
+                },
+                {
+                    "period": pd.Timestamp("2024-04-01"),
+                    "blood_group": "O_pos",
+                    "forecast_units": 40,
+                },
+            ],
+        )
+
+    def test_selected_blood_groups_and_periods_limit_forecast_history(self) -> None:
+        filtered = filter_dashboard_data(
+            self.data,
+            blood_groups=["O_pos"],
+            years=[2023, 2024],
+        )
+
+        history, forecast = build_monthly_demand_forecast(
+            filtered,
+            forecast_horizon=2,
+        )
+
+        self.assertTrue(history["blood_group"].eq("O_pos").all())
+        self.assertEqual(forecast["forecast_units"].tolist(), [30, 40])
+
+    def test_empty_history_returns_empty_forecast_frames(self) -> None:
+        history, forecast = build_monthly_demand_forecast(self.data.iloc[0:0])
+
+        self.assertTrue(history.empty)
+        self.assertTrue(forecast.empty)
+
+    def test_returns_empty_forecast_when_prior_year_months_are_unavailable(self) -> None:
+        recent_history = self.data.loc[
+            self.data["year"].eq(2024) & self.data["month"].le(2)
+        ]
+
+        history, forecast = build_monthly_demand_forecast(
+            recent_history,
+            forecast_horizon=2,
+        )
+
+        self.assertFalse(history.empty)
+        self.assertTrue(forecast.empty)
+
+    def test_ignores_invalid_periods_and_negative_demand(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2023, 2023, 2023],
+                "month": [1, 13, 2],
+                "blood_group": ["O_pos", "O_pos", "O_pos"],
+                "units_requested_month": [10, 90, -5],
+            }
+        )
+
+        history, forecast = build_monthly_demand_forecast(data)
+
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history.iloc[0]["units_requested_month"], 10)
+        self.assertTrue(forecast.empty)
+
+    def test_rejects_nonpositive_forecast_horizon(self) -> None:
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            build_monthly_demand_forecast(self.data, forecast_horizon=0)
+
+    def test_requires_monthly_demand_columns(self) -> None:
+        with self.assertRaisesRegex(ValueError, "units_requested_month"):
+            build_monthly_demand_forecast(pd.DataFrame())
 
 
 class WastageComparisonTests(unittest.TestCase):

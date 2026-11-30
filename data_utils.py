@@ -427,6 +427,98 @@ def build_historical_quantity_history(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def build_monthly_demand_forecast(
+    data: pd.DataFrame,
+    forecast_horizon: int = 3,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Aggregate historical demand and forecast each blood group from last year's months."""
+    required_columns = {
+        "year",
+        "month",
+        "blood_group",
+        "units_requested_month",
+    }
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot forecast monthly demand; missing columns: "
+            + ", ".join(missing)
+        )
+    if forecast_horizon < 1:
+        raise ValueError("Forecast horizon must be at least one month.")
+
+    history = data.loc[
+        :, ["year", "month", "blood_group", "units_requested_month"]
+    ].copy()
+    for column in ("year", "month", "units_requested_month"):
+        history[column] = pd.to_numeric(history[column], errors="coerce")
+    history.loc[history["units_requested_month"] < 0, "units_requested_month"] = pd.NA
+    history["period"] = pd.to_datetime(
+        dict(
+            year=history["year"],
+            month=history["month"],
+            day=1,
+        ),
+        errors="coerce",
+    )
+    history = history.dropna(
+        subset=["period", "blood_group", "units_requested_month"]
+    )
+
+    monthly_history = (
+        history.groupby(
+            ["period", "blood_group"],
+            as_index=False,
+            dropna=True,
+        )["units_requested_month"]
+        .sum(min_count=1)
+        .sort_values(["period", "blood_group"])
+        .reset_index(drop=True)
+    )
+    forecast_columns = [
+        "period",
+        "blood_group",
+        "forecast_units",
+        "reference_period",
+    ]
+    if monthly_history.empty:
+        return monthly_history, pd.DataFrame(columns=forecast_columns)
+
+    latest_period = monthly_history["period"].max()
+    future_periods = pd.date_range(
+        start=latest_period + pd.offsets.MonthBegin(1),
+        periods=forecast_horizon,
+        freq="MS",
+    )
+    forecast_grid = pd.MultiIndex.from_product(
+        [
+            monthly_history["blood_group"].drop_duplicates(),
+            future_periods,
+        ],
+        names=["blood_group", "period"],
+    ).to_frame(index=False)
+    forecast_grid["reference_period"] = (
+        forecast_grid["period"] - pd.DateOffset(years=1)
+    )
+
+    forecasts = forecast_grid.merge(
+        monthly_history.rename(
+            columns={
+                "period": "reference_period",
+                "units_requested_month": "forecast_units",
+            }
+        ),
+        on=["reference_period", "blood_group"],
+        how="left",
+    )
+    forecasts = (
+        forecasts.dropna(subset=["forecast_units"])
+        .sort_values(["period", "blood_group"])
+        .reset_index(drop=True)
+    )
+    return monthly_history, forecasts[forecast_columns]
+
+
 def build_facility_level_comparison(data: pd.DataFrame) -> pd.DataFrame:
     """Summarize and compare blood supply indicators by facility level."""
     required_columns = {
