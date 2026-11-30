@@ -427,15 +427,16 @@ def build_historical_quantity_history(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def build_monthly_demand_forecast(
+def _build_monthly_demand_forecast(
     data: pd.DataFrame,
-    forecast_horizon: int = 3,
+    breakdown_column: str,
+    forecast_horizon: int,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Aggregate historical demand and forecast each blood group from last year's months."""
+    """Aggregate demand and forecast each breakdown value from last year's months."""
     required_columns = {
         "year",
         "month",
-        "blood_group",
+        breakdown_column,
         "units_requested_month",
     }
     missing = sorted(required_columns.difference(data.columns))
@@ -448,7 +449,7 @@ def build_monthly_demand_forecast(
         raise ValueError("Forecast horizon must be at least one month.")
 
     history = data.loc[
-        :, ["year", "month", "blood_group", "units_requested_month"]
+        :, ["year", "month", breakdown_column, "units_requested_month"]
     ].copy()
     for column in ("year", "month", "units_requested_month"):
         history[column] = pd.to_numeric(history[column], errors="coerce")
@@ -462,22 +463,22 @@ def build_monthly_demand_forecast(
         errors="coerce",
     )
     history = history.dropna(
-        subset=["period", "blood_group", "units_requested_month"]
+        subset=["period", breakdown_column, "units_requested_month"]
     )
 
     monthly_history = (
         history.groupby(
-            ["period", "blood_group"],
+            ["period", breakdown_column],
             as_index=False,
             dropna=True,
         )["units_requested_month"]
         .sum(min_count=1)
-        .sort_values(["period", "blood_group"])
+        .sort_values(["period", breakdown_column])
         .reset_index(drop=True)
     )
     forecast_columns = [
         "period",
-        "blood_group",
+        breakdown_column,
         "forecast_units",
         "reference_period",
     ]
@@ -492,10 +493,10 @@ def build_monthly_demand_forecast(
     )
     forecast_grid = pd.MultiIndex.from_product(
         [
-            monthly_history["blood_group"].drop_duplicates(),
+            monthly_history[breakdown_column].drop_duplicates(),
             future_periods,
         ],
-        names=["blood_group", "period"],
+        names=[breakdown_column, "period"],
     ).to_frame(index=False)
     forecast_grid["reference_period"] = (
         forecast_grid["period"] - pd.DateOffset(years=1)
@@ -508,15 +509,39 @@ def build_monthly_demand_forecast(
                 "units_requested_month": "forecast_units",
             }
         ),
-        on=["reference_period", "blood_group"],
+        on=["reference_period", breakdown_column],
         how="left",
     )
     forecasts = (
         forecasts.dropna(subset=["forecast_units"])
-        .sort_values(["period", "blood_group"])
+        .sort_values(["period", breakdown_column])
         .reset_index(drop=True)
     )
     return monthly_history, forecasts[forecast_columns]
+
+
+def build_monthly_demand_forecast(
+    data: pd.DataFrame,
+    forecast_horizon: int = 3,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Forecast monthly demand by blood group from last year's months."""
+    return _build_monthly_demand_forecast(
+        data,
+        breakdown_column="blood_group",
+        forecast_horizon=forecast_horizon,
+    )
+
+
+def build_monthly_product_demand_forecast(
+    data: pd.DataFrame,
+    forecast_horizon: int = 3,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Forecast monthly demand by blood product from last year's months."""
+    return _build_monthly_demand_forecast(
+        data,
+        breakdown_column="product_name",
+        forecast_horizon=forecast_horizon,
+    )
 
 
 def build_facility_level_comparison(data: pd.DataFrame) -> pd.DataFrame:

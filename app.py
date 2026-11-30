@@ -17,6 +17,7 @@ from data_utils import (
     build_historical_wastage_trends,
     build_inventory_summary,
     build_monthly_demand_forecast,
+    build_monthly_product_demand_forecast,
     clean_data,
     filter_dashboard_data,
     load_remote_data,
@@ -553,6 +554,48 @@ with forecast_chart:
     if 0 < len(demand_forecast) < expected_forecasts:
         st.info(
             "Some blood-group months are omitted because matching prior-year "
+            "demand is unavailable."
+        )
+
+st.markdown("**Predicted monthly demand by blood product**")
+st.caption("Forecast totals reflect the facilities selected in the sidebar.")
+product_history, product_forecast = build_monthly_product_demand_forecast(
+    filtered_data,
+    forecast_horizon=forecast_horizon,
+)
+if product_forecast.empty:
+    st.info(
+        "Not enough history to forecast by blood product. Matching demand from "
+        "the previous year is required."
+    )
+else:
+    product_forecast_chart = product_forecast.pivot(
+        index="period",
+        columns="product_name",
+        values="forecast_units",
+    ).sort_index()
+    st.line_chart(product_forecast_chart)
+
+    product_forecast_table = product_forecast.rename(
+        columns={
+            "period": "Forecast month",
+            "product_name": "Blood product",
+            "forecast_units": "Predicted units",
+            "reference_period": "Based on month",
+        }
+    )
+    st.dataframe(
+        product_forecast_table,
+        hide_index=True,
+        use_container_width=True,
+    )
+
+    expected_product_forecasts = (
+        product_history["product_name"].nunique() * forecast_horizon
+    )
+    if len(product_forecast) < expected_product_forecasts:
+        st.info(
+            "Some blood-product months are omitted because matching prior-year "
             "demand is unavailable."
         )
 

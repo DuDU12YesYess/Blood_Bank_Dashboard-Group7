@@ -13,6 +13,7 @@ from data_utils import (
     build_historical_wastage_trends,
     build_inventory_summary,
     build_monthly_demand_forecast,
+    build_monthly_product_demand_forecast,
     classify_availability,
     filter_dashboard_data,
     total_expired_units,
@@ -230,6 +231,16 @@ class MonthlyDemandForecastTests(unittest.TestCase):
             {
                 "year": [2023, 2023, 2023, 2023, 2023, 2024, 2024, 2024],
                 "month": [1, 1, 2, 3, 4, 1, 2, 2],
+                "facility_id": [
+                    "BB_001",
+                    "BB_002",
+                    "BB_001",
+                    "BB_001",
+                    "BB_001",
+                    "BB_001",
+                    "BB_001",
+                    "BB_001",
+                ],
                 "blood_group": [
                     "O_pos",
                     "O_pos",
@@ -239,6 +250,16 @@ class MonthlyDemandForecastTests(unittest.TestCase):
                     "O_pos",
                     "O_pos",
                     "A_pos",
+                ],
+                "product_name": [
+                    "whole_blood",
+                    "whole_blood",
+                    "whole_blood",
+                    "whole_blood",
+                    "whole_blood",
+                    "whole_blood",
+                    "whole_blood",
+                    "packed_RBC",
                 ],
                 "units_requested_month": [10, 5, 20, 30, 40, 15, 25, 50],
             }
@@ -285,6 +306,49 @@ class MonthlyDemandForecastTests(unittest.TestCase):
         )
 
         self.assertTrue(history["blood_group"].eq("O_pos").all())
+        self.assertEqual(forecast["forecast_units"].tolist(), [30, 40])
+
+    def test_builds_monthly_product_forecast(self) -> None:
+        history, forecast = build_monthly_product_demand_forecast(
+            self.data,
+            forecast_horizon=2,
+        )
+
+        self.assertIn("product_name", history.columns)
+        self.assertEqual(
+            forecast[["period", "product_name", "forecast_units"]].to_dict("records"),
+            [
+                {
+                    "period": pd.Timestamp("2024-03-01"),
+                    "product_name": "whole_blood",
+                    "forecast_units": 30,
+                },
+                {
+                    "period": pd.Timestamp("2024-04-01"),
+                    "product_name": "whole_blood",
+                    "forecast_units": 40,
+                },
+            ],
+        )
+
+    def test_facility_filter_limits_product_forecast_data(self) -> None:
+        filtered = filter_dashboard_data(
+            self.data,
+            facility_ids=["BB_001"],
+            product_names=["whole_blood"],
+        )
+
+        history, forecast = build_monthly_product_demand_forecast(
+            filtered,
+            forecast_horizon=2,
+        )
+
+        january_history = history.loc[
+            history["period"].eq(pd.Timestamp("2023-01-01")),
+            "units_requested_month",
+        ]
+        self.assertEqual(january_history.tolist(), [10])
+        self.assertTrue(forecast["product_name"].eq("whole_blood").all())
         self.assertEqual(forecast["forecast_units"].tolist(), [30, 40])
 
     def test_empty_history_returns_empty_forecast_frames(self) -> None:
