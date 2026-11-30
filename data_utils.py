@@ -556,6 +556,182 @@ def build_monthly_product_demand_forecast(
     )
 
 
+def build_blood_group_shortage_alerts(
+    data: pd.DataFrame,
+    demand_forecast: pd.DataFrame,
+) -> pd.DataFrame:
+    """Compare forecast demand with seasonal supply and recent shortage reports."""
+    required_data_columns = {
+        "year",
+        "month",
+        "blood_group",
+        "units_collected_month",
+        "shortage_in_last_month",
+    }
+    required_forecast_columns = {
+        "period",
+        "blood_group",
+        "forecast_units",
+        "reference_period",
+    }
+    missing = sorted(
+        required_data_columns.difference(data.columns)
+        | required_forecast_columns.difference(demand_forecast.columns)
+    )
+    if missing:
+        raise ValueError(
+            "Cannot build blood-group shortage alerts; missing columns: "
+            + ", ".join(missing)
+        )
+
+    alert_columns = [
+        "blood_group",
+        "forecast_months",
+        "forecast_demand_units",
+        "estimated_supply_units",
+        "supply_months_available",
+        "projected_shortage_units",
+        "supply_coverage_pct",
+        "historical_shortage_records",
+        "historical_shortage_rate_pct",
+        "status",
+        "severity",
+    ]
+    if demand_forecast.empty:
+        return pd.DataFrame(columns=alert_columns)
+
+    records = data.loc[
+        :,
+        [
+            "year",
+            "month",
+            "blood_group",
+            "units_collected_month",
+            "shortage_in_last_month",
+        ],
+    ].copy()
+    records["year"] = pd.to_numeric(records["year"], errors="coerce")
+    records["month"] = pd.to_numeric(records["month"], errors="coerce")
+    records["units_collected_month"] = pd.to_numeric(
+        records["units_collected_month"],
+        errors="coerce",
+    )
+    records["shortage_in_last_month"] = pd.to_numeric(
+        records["shortage_in_last_month"],
+        errors="coerce",
+    )
+    records.loc[records["units_collected_month"] < 0, "units_collected_month"] = pd.NA
+    records.loc[
+        ~records["shortage_in_last_month"].isin([0, 1]),
+        "shortage_in_last_month",
+    ] = pd.NA
+    records["period"] = pd.to_datetime(
+        dict(
+            year=records["year"],
+            month=records["month"],
+            day=1,
+        ),
+        errors="coerce",
+    )
+    records = records.dropna(subset=["period", "blood_group"])
+
+    supply_history = (
+        records.groupby(["period", "blood_group"])["units_collected_month"]
+        .sum(min_count=1)
+        .rename("estimated_supply_units")
+        .reset_index()
+    )
+    supply_forecast = demand_forecast.loc[
+        :, ["period", "blood_group", "reference_period", "forecast_units"]
+    ].merge(
+        supply_history.rename(columns={"period": "reference_period"}),
+        on=["reference_period", "blood_group"],
+        how="left",
+    )
+
+    first_forecast_period = demand_forecast["period"].min()
+    history_start = first_forecast_period - pd.DateOffset(months=12)
+    recent_history = records.loc[
+        records["period"].ge(history_start)
+        & records["period"].lt(first_forecast_period)
+    ]
+    shortage_history = recent_history.dropna(
+        subset=["shortage_in_last_month"]
+    ).groupby("blood_group").agg(
+        historical_shortage_records=("shortage_in_last_month", "count"),
+        historical_shortage_rate_pct=(
+            "shortage_in_last_month",
+            lambda values: values.mean() * 100,
+        ),
+    )
+
+    alerts = (
+        demand_forecast.groupby("blood_group")
+        .agg(
+            forecast_months=("period", "nunique"),
+            forecast_demand_units=("forecast_units", "sum"),
+        )
+        .join(
+            supply_forecast.groupby("blood_group").agg(
+                supply_months_available=("estimated_supply_units", "count"),
+                estimated_supply_units=(
+                    "estimated_supply_units",
+                    lambda values: values.sum(min_count=1),
+                ),
+            )
+        )
+        .join(shortage_history, how="left")
+    )
+    alerts["estimated_supply_units"] = alerts["estimated_supply_units"].where(
+        alerts["supply_months_available"].eq(alerts["forecast_months"])
+    )
+    alerts["projected_shortage_units"] = (
+        alerts["forecast_demand_units"] - alerts["estimated_supply_units"]
+    ).clip(lower=0)
+    alerts["supply_coverage_pct"] = (
+        alerts["estimated_supply_units"]
+        .div(alerts["forecast_demand_units"])
+        .mul(100)
+        .where(alerts["forecast_demand_units"] > 0)
+    )
+    alerts["historical_shortage_records"] = alerts[
+        "historical_shortage_records"
+    ].astype("Int64")
+
+    def classify_alert(row: pd.Series) -> tuple[str, str]:
+        if pd.isna(row["estimated_supply_units"]):
+            return "Review supply estimate", "Insufficient data"
+
+        forecast_demand = row["forecast_demand_units"]
+        coverage = (
+            row["estimated_supply_units"] / forecast_demand * 100
+            if forecast_demand > 0
+            else 100
+        )
+        shortage_rate = (
+            row["historical_shortage_rate_pct"]
+            if pd.notna(row["historical_shortage_rate_pct"])
+            else 0
+        )
+        if coverage < 80 or shortage_rate >= 50:
+            return "Potential shortage", "Critical"
+        if coverage < 100 or shortage_rate >= 25:
+            return "Potential shortage", "High"
+        if coverage < 110 or shortage_rate > 0:
+            return "Potential shortage", "Watch"
+        return "No projected shortage", "Adequate"
+
+    classifications = alerts.apply(classify_alert, axis=1)
+    alerts["status"] = classifications.map(lambda result: result[0])
+    alerts["severity"] = classifications.map(lambda result: result[1])
+    return (
+        alerts.reset_index()
+        .reindex(columns=alert_columns)
+        .sort_values("blood_group")
+        .reset_index(drop=True)
+    )
+
+
 def build_monthly_demand_comparison(
     demand_history: pd.DataFrame,
     demand_forecast: pd.DataFrame,

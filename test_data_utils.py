@@ -8,6 +8,7 @@ from data_utils import (
     aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_blood_group_shortage_alerts,
     build_monthly_demand_comparison,
     build_facility_level_comparison,
     build_historical_quantity_history,
@@ -552,6 +553,105 @@ class MonthlyDemandComparisonTests(unittest.TestCase):
 
         self.assertTrue(chart.empty)
         self.assertTrue(summary.empty)
+
+
+class BloodGroupShortageAlertTests(unittest.TestCase):
+    def setUp(self) -> None:
+        records = []
+        for blood_group in ("O_pos", "A_pos", "B_pos"):
+            for month in range(1, 13):
+                if blood_group == "O_pos":
+                    supply = 50 if month in (1, 2) else 100
+                    shortage = int(month <= 6)
+                elif blood_group == "A_pos":
+                    supply = 130 if month in (1, 2) else 100
+                    shortage = 0
+                else:
+                    supply = None if month in (1, 2) else 100
+                    shortage = 0
+                records.append(
+                    {
+                        "year": 2023,
+                        "month": month,
+                        "blood_group": blood_group,
+                        "units_requested_month": 100,
+                        "units_collected_month": supply,
+                        "shortage_in_last_month": shortage,
+                    }
+                )
+        self.data = pd.DataFrame(records)
+        self.demand_forecast = build_monthly_demand_forecast(
+            self.data,
+            forecast_horizon=2,
+        )[1]
+
+    def test_identifies_severity_from_supply_coverage_and_shortage_history(self) -> None:
+        alerts = build_blood_group_shortage_alerts(self.data, self.demand_forecast)
+        by_group = alerts.set_index("blood_group")
+
+        self.assertEqual(by_group.loc["O_pos", "estimated_supply_units"], 100)
+        self.assertEqual(by_group.loc["O_pos", "forecast_demand_units"], 200)
+        self.assertEqual(by_group.loc["O_pos", "projected_shortage_units"], 100)
+        self.assertEqual(by_group.loc["O_pos", "supply_coverage_pct"], 50)
+        self.assertEqual(by_group.loc["O_pos", "historical_shortage_rate_pct"], 50)
+        self.assertEqual(by_group.loc["O_pos", "severity"], "Critical")
+        self.assertEqual(by_group.loc["A_pos", "severity"], "Adequate")
+        self.assertEqual(by_group.loc["B_pos", "severity"], "Insufficient data")
+        self.assertEqual(
+            by_group.loc["B_pos", "status"],
+            "Review supply estimate",
+        )
+
+    def test_classifies_high_and_watch_supply_coverage(self) -> None:
+        data = self.data.copy()
+        data["shortage_in_last_month"] = 0
+        data.loc[
+            data["blood_group"].eq("O_pos") & data["month"].isin([1, 2]),
+            "units_collected_month",
+        ] = 95
+        data.loc[
+            data["blood_group"].eq("A_pos") & data["month"].isin([1, 2]),
+            "units_collected_month",
+        ] = 105
+        demand_forecast = build_monthly_demand_forecast(data, forecast_horizon=2)[1]
+
+        alerts = build_blood_group_shortage_alerts(data, demand_forecast)
+        by_group = alerts.set_index("blood_group")
+
+        self.assertEqual(by_group.loc["O_pos", "severity"], "High")
+        self.assertEqual(by_group.loc["A_pos", "severity"], "Watch")
+
+    def test_recent_shortages_raise_severity_when_supply_exceeds_demand(self) -> None:
+        data = self.data.copy()
+        data.loc[
+            data["blood_group"].eq("O_pos") & data["month"].isin([1, 2]),
+            "units_collected_month",
+        ] = 130
+        demand_forecast = build_monthly_demand_forecast(data, forecast_horizon=2)[1]
+
+        alerts = build_blood_group_shortage_alerts(data, demand_forecast)
+        o_positive = alerts.set_index("blood_group").loc["O_pos"]
+
+        self.assertGreater(
+            o_positive["estimated_supply_units"],
+            o_positive["forecast_demand_units"],
+        )
+        self.assertEqual(o_positive["historical_shortage_rate_pct"], 50)
+        self.assertEqual(o_positive["severity"], "Critical")
+
+    def test_requires_supply_and_shortage_history_columns(self) -> None:
+        with self.assertRaisesRegex(ValueError, "units_collected_month"):
+            build_blood_group_shortage_alerts(
+                self.data.drop(columns=["units_collected_month"]),
+                self.demand_forecast,
+            )
+
+    def test_empty_forecast_returns_empty_alerts(self) -> None:
+        empty_forecast = self.demand_forecast.iloc[0:0]
+
+        alerts = build_blood_group_shortage_alerts(self.data, empty_forecast)
+
+        self.assertTrue(alerts.empty)
 
 
 class WastageComparisonTests(unittest.TestCase):

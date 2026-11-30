@@ -12,6 +12,7 @@ from data_utils import (
     aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_blood_group_shortage_alerts,
     build_monthly_demand_comparison,
     build_facility_level_comparison,
     build_monthly_facility_demand_forecast,
@@ -661,6 +662,54 @@ else:
             "Some facility-level months are omitted because matching prior-year "
             "demand is unavailable."
         )
+
+st.subheader("Potential blood shortage alerts")
+st.caption(
+    "Estimated supply repeats units collected in the same months one year earlier. "
+    "Recent shortage rates use reports from the 12 calendar months before the "
+    "forecast begins. Critical: supply covers under 80% of demand or historical "
+    "shortage rate is at least 50%; high: under 100% or at least 25%; watch: "
+    "under 110% or any reported shortage."
+)
+shortage_alerts = build_blood_group_shortage_alerts(
+    filtered_data,
+    demand_forecast,
+)
+if shortage_alerts.empty:
+    st.info("No blood-group demand forecasts are available for shortage alerts.")
+else:
+    severity_order = {
+        "Critical": 0,
+        "High": 1,
+        "Watch": 2,
+        "Adequate": 3,
+        "Insufficient data": 4,
+    }
+    shortage_alerts = shortage_alerts.assign(
+        _severity_order=shortage_alerts["severity"].map(severity_order)
+    ).sort_values(["_severity_order", "blood_group"]).drop(
+        columns="_severity_order"
+    )
+    alert_table = shortage_alerts.rename(
+        columns={
+            "blood_group": "Blood group",
+            "forecast_months": "Forecast months",
+            "forecast_demand_units": "Forecast demand (units)",
+            "estimated_supply_units": "Estimated supply (units)",
+            "supply_months_available": "Supply months available",
+            "projected_shortage_units": "Projected shortage (units)",
+            "supply_coverage_pct": "Supply coverage (%)",
+            "historical_shortage_records": "Recent shortage reports",
+            "historical_shortage_rate_pct": "Recent shortage rate (%)",
+            "status": "Status",
+            "severity": "Severity",
+        }
+    )
+    st.dataframe(
+        alert_table,
+        hide_index=True,
+        use_container_width=True,
+    )
 
 st.subheader("Forecast vs historical demand comparison")
 st.caption(
