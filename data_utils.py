@@ -240,6 +240,92 @@ def aggregate_monthly_trends(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def build_historical_shortage_trends(
+    data: pd.DataFrame,
+    period_granularity: str = "Month",
+) -> pd.DataFrame:
+    """Aggregate shortage-report occurrences and reported shortage days by period."""
+    required_columns = {"year", "month", "shortage_in_last_month"}
+    missing = sorted(required_columns.difference(data.columns))
+    if missing:
+        raise ValueError(
+            "Cannot build historical shortage trends; missing columns: "
+            + ", ".join(missing)
+        )
+    if period_granularity not in {"Month", "Quarter", "Year"}:
+        raise ValueError("Period granularity must be Month, Quarter, or Year.")
+
+    shortages = data.loc[
+        :, ["year", "month", "shortage_in_last_month"]
+    ].copy()
+    if "shortage_days_last_month" in data.columns:
+        shortages["shortage_days_last_month"] = data["shortage_days_last_month"]
+    else:
+        shortages["shortage_days_last_month"] = pd.NA
+
+    for column in (
+        "year",
+        "month",
+        "shortage_in_last_month",
+        "shortage_days_last_month",
+    ):
+        shortages[column] = pd.to_numeric(shortages[column], errors="coerce")
+
+    shortages.loc[
+        ~shortages["shortage_in_last_month"].isin([0, 1]),
+        "shortage_in_last_month",
+    ] = pd.NA
+    shortages.loc[shortages["shortage_days_last_month"] < 0, "shortage_days_last_month"] = pd.NA
+    shortages["shortage_occurrences"] = shortages["shortage_in_last_month"].replace(
+        {0: 0, 1: 1}
+    )
+    shortages["period"] = pd.to_datetime(
+        dict(
+            year=shortages["year"],
+            month=shortages["month"],
+            day=1,
+        ),
+        errors="coerce",
+    )
+    shortages = shortages.dropna(subset=["period"])
+
+    if period_granularity == "Quarter":
+        quarter_month = ((shortages["period"].dt.month - 1) // 3) * 3 + 1
+        shortages["period"] = pd.to_datetime(
+            dict(
+                year=shortages["period"].dt.year,
+                month=quarter_month,
+                day=1,
+            )
+        )
+    elif period_granularity == "Year":
+        shortages["period"] = pd.to_datetime(
+            dict(
+                year=shortages["period"].dt.year,
+                month=1,
+                day=1,
+            )
+        )
+
+    trends = (
+        shortages.groupby("period")
+        .agg(
+            shortage_occurrences=(
+                "shortage_occurrences",
+                lambda values: values.sum(min_count=1),
+            ),
+            shortage_days=(
+                "shortage_days_last_month",
+                lambda values: values.sum(min_count=1),
+            ),
+        )
+        .sort_index()
+        .reset_index()
+    )
+    trends["shortage_occurrences"] = trends["shortage_occurrences"].astype("Int64")
+    return trends
+
+
 def aggregate_wastage_comparison(
     data: pd.DataFrame,
     period_granularity: str = "Month",

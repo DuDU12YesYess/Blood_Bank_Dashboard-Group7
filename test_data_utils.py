@@ -14,6 +14,7 @@ from data_utils import (
     build_monthly_demand_comparison,
     build_facility_level_comparison,
     build_historical_quantity_history,
+    build_historical_shortage_trends,
     build_historical_wastage_trends,
     build_monthly_facility_demand_forecast,
     build_inventory_summary,
@@ -110,6 +111,73 @@ class HistoricalQuantityHistoryTests(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history.iloc[0]["units_collected_month"], 10)
         self.assertEqual(history.iloc[0]["units_transfused"], 8)
+
+
+class HistoricalShortageTrendTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.data = pd.DataFrame(
+            {
+                "year": [2024, 2024, 2024, 2024, 2024],
+                "month": [1, 1, 2, 2, 3],
+                "shortage_in_last_month": [1, 0, 1, 1, 0],
+                "shortage_days_last_month": [3, 0, 2, 4, 0],
+            }
+        )
+
+    def test_sums_shortage_occurrences_and_days_by_month(self) -> None:
+        trends = build_historical_shortage_trends(self.data)
+
+        self.assertEqual(
+            trends["period"].tolist(),
+            pd.to_datetime(
+                ["2024-01-01", "2024-02-01", "2024-03-01"]
+            ).tolist(),
+        )
+        self.assertEqual(trends["shortage_occurrences"].tolist(), [1, 2, 0])
+        self.assertEqual(trends["shortage_days"].tolist(), [3, 6, 0])
+
+    def test_aggregates_shortage_history_by_quarter_and_year(self) -> None:
+        quarterly = build_historical_shortage_trends(
+            self.data,
+            period_granularity="Quarter",
+        )
+        yearly = build_historical_shortage_trends(
+            self.data,
+            period_granularity="Year",
+        )
+
+        self.assertEqual(quarterly["period"].tolist(), [pd.Timestamp("2024-01-01")])
+        self.assertEqual(quarterly.iloc[0]["shortage_occurrences"], 3)
+        self.assertEqual(quarterly.iloc[0]["shortage_days"], 9)
+        self.assertEqual(yearly["shortage_occurrences"].tolist(), [3])
+        self.assertEqual(yearly["shortage_days"].tolist(), [9])
+
+    def test_invalid_reports_are_ignored_and_missing_days_stay_unavailable(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2024, 2024, 2024],
+                "month": [1, 13, 2],
+                "shortage_in_last_month": [1, 1, "invalid"],
+            }
+        )
+
+        trends = build_historical_shortage_trends(data)
+
+        self.assertEqual(trends["shortage_occurrences"].iloc[0], 1)
+        self.assertTrue(pd.isna(trends["shortage_occurrences"].iloc[1]))
+        self.assertEqual(len(trends), 2)
+        self.assertTrue(trends["shortage_days"].isna().all())
+
+    def test_rejects_unknown_period_granularity_and_missing_shortage_flag(self) -> None:
+        with self.assertRaisesRegex(ValueError, "granularity"):
+            build_historical_shortage_trends(
+                self.data,
+                period_granularity="Week",
+            )
+        with self.assertRaisesRegex(ValueError, "shortage_in_last_month"):
+            build_historical_shortage_trends(
+                self.data.drop(columns=["shortage_in_last_month"])
+            )
 
 
 class HistoricalWastageTrendTests(unittest.TestCase):
