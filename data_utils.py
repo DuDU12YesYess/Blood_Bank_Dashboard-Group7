@@ -911,6 +911,63 @@ def build_blood_collection_recommendations(
     )
 
 
+def build_blood_collection_priorities(
+    shortage_alerts: pd.DataFrame,
+) -> pd.DataFrame:
+    """Rank collection recommendations by shortage severity and forecast gap."""
+    if "severity" not in shortage_alerts.columns:
+        raise ValueError(
+            "Cannot prioritize blood collection; missing columns: severity"
+        )
+
+    priority_labels = {
+        "Critical": "P1 - Immediate",
+        "High": "P2 - High",
+        "Watch": "P3 - Monitor",
+        "Adequate": "P4 - Routine",
+        "Insufficient data": "Review supply data",
+    }
+    priority_order = {
+        severity: order for order, severity in enumerate(priority_labels)
+    }
+    recommendations = build_blood_collection_recommendations(shortage_alerts)
+    priorities = recommendations.merge(
+        shortage_alerts.loc[:, ["blood_group", "severity"]],
+        on="blood_group",
+        how="left",
+        validate="one_to_one",
+    )
+    priorities["severity"] = priorities["severity"].where(
+        priorities["severity"].isin(priority_order),
+        "Insufficient data",
+    )
+    priorities["collection_priority"] = priorities["severity"].map(priority_labels)
+    priorities["_priority_order"] = priorities["severity"].map(priority_order)
+
+    columns = [
+        "blood_group",
+        "collection_priority",
+        "severity",
+        "forecast_demand_units",
+        "estimated_supply_units",
+        "recommended_collection_units",
+        "planning_guidance",
+    ]
+    return (
+        priorities.sort_values(
+            [
+                "_priority_order",
+                "recommended_collection_units",
+                "blood_group",
+            ],
+            ascending=[True, False, True],
+            na_position="last",
+        )
+        .reindex(columns=columns)
+        .reset_index(drop=True)
+    )
+
+
 def build_demand_supply_comparison(
     data: pd.DataFrame,
     demand_forecast: pd.DataFrame,

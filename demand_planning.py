@@ -2,7 +2,7 @@ import pandas as pd
 import streamlit as st
 
 from data_utils import (
-    build_blood_collection_recommendations,
+    build_blood_collection_priorities,
     build_blood_product_shortage_alerts,
     build_demand_supply_comparison,
     build_monthly_demand_comparison,
@@ -287,50 +287,82 @@ def render_demand_planning(filtered_data: pd.DataFrame) -> None:
             "Blood product",
         )
 
-    st.subheader("Recommended blood collection by blood group")
+    st.subheader("Blood collection priorities by shortage risk")
     st.caption(
-        "Recommended quantity is forecast demand minus estimated supply, with a "
-        "minimum of zero. It covers the forecast gap only; no safety-stock buffer "
-        "is included."
+        "Groups are ranked by shortage severity first, then by the largest forecast "
+        "collection gap. Recommended quantity is forecast demand minus estimated "
+        "supply, with a minimum of zero; no safety-stock buffer is included."
     )
-    collection_recommendations = build_blood_collection_recommendations(
+    collection_priorities = build_blood_collection_priorities(
         shortage_alerts
     )
-    if collection_recommendations.empty:
+    if collection_priorities.empty:
         st.info("No blood-group forecasts are available for collection planning.")
     else:
-        estimable_recommendations = collection_recommendations.dropna(
+        estimable_priorities = collection_priorities.dropna(
             subset=["recommended_collection_units"]
         )
-        if estimable_recommendations.empty:
+        priority_metrics = st.columns(3)
+        priority_metrics[0].metric(
+            "Critical / high-risk groups",
+            int(
+                collection_priorities["severity"]
+                .isin(["Critical", "High"])
+                .sum()
+            ),
+        )
+        priority_metrics[1].metric(
+            "Recommended collection total",
+            f"{estimable_priorities['recommended_collection_units'].sum():,.0f} units",
+        )
+        priority_metrics[2].metric(
+            "Groups needing supply review",
+            int(
+                collection_priorities["planning_guidance"]
+                .eq("Review supply estimate")
+                .sum()
+            ),
+        )
+
+        if estimable_priorities.empty:
             st.info(
                 "Collection quantities cannot be estimated until matching supply "
                 "history is available."
             )
         else:
-            total_recommended = estimable_recommendations[
-                "recommended_collection_units"
-            ].sum()
-            st.metric(
-                "Recommended collection across estimable blood groups",
-                f"{total_recommended:,.0f} units",
+            collection_chart = estimable_priorities.loc[
+                estimable_priorities["recommended_collection_units"] > 0,
+                ["blood_group", "recommended_collection_units"],
+            ].set_index("blood_group").rename(
+                columns={"recommended_collection_units": "Units to collect"}
             )
-            recommendation_chart = estimable_recommendations.set_index("blood_group")[
-                ["recommended_collection_units"]
-            ].rename(columns={"recommended_collection_units": "Units to collect"})
-            st.bar_chart(recommendation_chart)
+            if collection_chart.empty:
+                st.info("No positive forecast collection gaps are currently projected.")
+            else:
+                st.bar_chart(collection_chart)
 
-        recommendation_table = collection_recommendations.rename(
+        priority_table = collection_priorities.rename(
             columns={
                 "blood_group": "Blood group",
+                "collection_priority": "Collection priority",
+                "severity": "Risk severity",
                 "forecast_demand_units": "Forecast demand (units)",
                 "estimated_supply_units": "Estimated supply (units)",
                 "recommended_collection_units": "Recommended collection (units)",
                 "planning_guidance": "Planning guidance",
             }
         )
+        priority_table["Risk severity"] = priority_table["Risk severity"].map(
+            {
+                "Critical": "🔴 Critical",
+                "High": "🟠 High",
+                "Watch": "🟡 Watch",
+                "Adequate": "🟢 Adequate",
+                "Insufficient data": "⚪ Insufficient data",
+            }
+        )
         st.dataframe(
-            recommendation_table,
+            priority_table,
             hide_index=True,
             use_container_width=True,
         )

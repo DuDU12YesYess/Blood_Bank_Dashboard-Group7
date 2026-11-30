@@ -5,6 +5,7 @@ import unittest
 import pandas as pd
 
 from data_utils import (
+    build_blood_collection_priorities,
     build_blood_collection_recommendations,
     build_blood_group_shortage_alerts,
     build_blood_product_shortage_alerts,
@@ -541,3 +542,78 @@ class BloodCollectionRecommendationTests(unittest.TestCase):
 
         self.assertTrue(recommendations.empty)
         self.assertIn("recommended_collection_units", recommendations.columns)
+
+
+class BloodCollectionPriorityTests(unittest.TestCase):
+    def test_orders_by_severity_then_collection_gap(self) -> None:
+        shortage_alerts = pd.DataFrame(
+            {
+                "blood_group": [
+                    "O_pos",
+                    "B_pos",
+                    "A_pos",
+                    "AB_pos",
+                    "O_neg",
+                ],
+                "forecast_demand_units": [80, 500, 100, 200, 150],
+                "estimated_supply_units": [120, 100, 50, 100, None],
+                "severity": [
+                    "Adequate",
+                    "High",
+                    "Critical",
+                    "Critical",
+                    "Insufficient data",
+                ],
+            }
+        )
+
+        priorities = build_blood_collection_priorities(shortage_alerts)
+
+        self.assertEqual(
+            priorities["blood_group"].tolist(),
+            ["AB_pos", "A_pos", "B_pos", "O_pos", "O_neg"],
+        )
+        self.assertEqual(
+            priorities["collection_priority"].tolist(),
+            [
+                "P1 - Immediate",
+                "P1 - Immediate",
+                "P2 - High",
+                "P4 - Routine",
+                "Review supply data",
+            ],
+        )
+        self.assertEqual(
+            priorities["recommended_collection_units"].tolist()[:4],
+            [100, 50, 400, 0],
+        )
+        self.assertTrue(
+            pd.isna(priorities.iloc[-1]["recommended_collection_units"])
+        )
+
+    def test_missing_severity_is_reported(self) -> None:
+        with self.assertRaisesRegex(ValueError, "severity"):
+            build_blood_collection_priorities(
+                pd.DataFrame(
+                    {
+                        "blood_group": ["O_pos"],
+                        "forecast_demand_units": [100],
+                        "estimated_supply_units": [50],
+                    }
+                )
+            )
+
+    def test_empty_shortage_alerts_return_prioritized_empty_results(self) -> None:
+        empty_alerts = pd.DataFrame(
+            columns=[
+                "blood_group",
+                "forecast_demand_units",
+                "estimated_supply_units",
+                "severity",
+            ]
+        )
+
+        priorities = build_blood_collection_priorities(empty_alerts)
+
+        self.assertTrue(priorities.empty)
+        self.assertIn("collection_priority", priorities.columns)
