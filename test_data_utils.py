@@ -9,6 +9,7 @@ from data_utils import (
     aggregate_monthly_trends,
     authenticate_dashboard,
     build_blood_group_shortage_alerts,
+    build_blood_product_shortage_alerts,
     build_demand_supply_comparison,
     build_monthly_demand_comparison,
     build_facility_level_comparison,
@@ -575,6 +576,9 @@ class BloodGroupShortageAlertTests(unittest.TestCase):
                         "year": 2023,
                         "month": month,
                         "blood_group": blood_group,
+                        "product_name": (
+                            "packed_RBC" if blood_group == "B_pos" else "whole_blood"
+                        ),
                         "units_requested_month": 100,
                         "units_collected_month": supply,
                         "shortage_in_last_month": shortage,
@@ -639,6 +643,20 @@ class BloodGroupShortageAlertTests(unittest.TestCase):
         )
         self.assertEqual(o_positive["historical_shortage_rate_pct"], 50)
         self.assertEqual(o_positive["severity"], "Critical")
+
+    def test_builds_prioritized_shortage_risks_by_blood_product(self) -> None:
+        product_forecast = build_monthly_product_demand_forecast(
+            self.data,
+            forecast_horizon=2,
+        )[1]
+
+        risks = build_blood_product_shortage_alerts(self.data, product_forecast)
+        by_product = risks.set_index("product_name")
+
+        self.assertEqual(by_product.loc["whole_blood", "forecast_demand_units"], 400)
+        self.assertEqual(by_product.loc["whole_blood", "estimated_supply_units"], 360)
+        self.assertEqual(by_product.loc["whole_blood", "severity"], "High")
+        self.assertEqual(by_product.loc["packed_RBC", "severity"], "Insufficient data")
 
     def test_comparison_chart_and_totals_use_only_complete_supply_estimates(self) -> None:
         chart, summary = build_demand_supply_comparison(

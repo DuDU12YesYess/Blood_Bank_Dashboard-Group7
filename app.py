@@ -12,6 +12,7 @@ from data_utils import (
     aggregate_wastage_comparison,
     aggregate_monthly_trends,
     authenticate_dashboard,
+    build_blood_product_shortage_alerts,
     build_demand_supply_comparison,
     build_monthly_demand_comparison,
     build_facility_level_comparison,
@@ -676,6 +677,61 @@ demand_supply_chart, shortage_alerts = build_demand_supply_comparison(
     filtered_data,
     demand_forecast,
 )
+product_shortage_alerts = build_blood_product_shortage_alerts(
+    filtered_data,
+    product_forecast,
+)
+
+
+def display_shortage_risk_table(
+    risks: pd.DataFrame,
+    dimension_column: str,
+    dimension_label: str,
+) -> None:
+    if risks.empty:
+        st.info(f"No {dimension_label.lower()} forecasts are available for risk review.")
+        return
+
+    severity_order = {
+        "Critical": 0,
+        "High": 1,
+        "Watch": 2,
+        "Adequate": 3,
+        "Insufficient data": 4,
+    }
+    severity_cues = {
+        "Critical": "🔴 Critical",
+        "High": "🟠 High",
+        "Watch": "🟡 Watch",
+        "Adequate": "🟢 Adequate",
+        "Insufficient data": "⚪ Insufficient data",
+    }
+    risks = risks.assign(
+        _severity_order=risks["severity"].map(severity_order)
+    ).sort_values(["_severity_order", dimension_column])
+    risk_table = risks.drop(columns="_severity_order").rename(
+        columns={
+            dimension_column: dimension_label,
+            "forecast_months": "Forecast months",
+            "forecast_demand_units": "Forecast demand (units)",
+            "estimated_supply_units": "Estimated supply (units)",
+            "supply_months_available": "Supply months available",
+            "projected_shortage_units": "Projected shortage (units)",
+            "supply_coverage_pct": "Supply coverage (%)",
+            "historical_shortage_records": "Recent shortage reports",
+            "historical_shortage_rate_pct": "Recent shortage rate (%)",
+            "status": "Status",
+            "severity": "Severity",
+        }
+    )
+    risk_table["Severity"] = risk_table["Severity"].map(severity_cues)
+    st.dataframe(
+        risk_table,
+        hide_index=True,
+        use_container_width=True,
+    )
+
+
 if shortage_alerts.empty:
     st.info("No demand forecasts are available for the demand-supply comparison.")
 else:
@@ -705,37 +761,15 @@ else:
             f"{total_coverage:.1f}%" if total_coverage is not None else "N/A",
         )
 
-    severity_order = {
-        "Critical": 0,
-        "High": 1,
-        "Watch": 2,
-        "Adequate": 3,
-        "Insufficient data": 4,
-    }
-    shortage_alerts = shortage_alerts.assign(
-        _severity_order=shortage_alerts["severity"].map(severity_order)
-    ).sort_values(["_severity_order", "blood_group"]).drop(
-        columns="_severity_order"
-    )
-    alert_table = shortage_alerts.rename(
-        columns={
-            "blood_group": "Blood group",
-            "forecast_months": "Forecast months",
-            "forecast_demand_units": "Forecast demand (units)",
-            "estimated_supply_units": "Estimated supply (units)",
-            "supply_months_available": "Supply months available",
-            "projected_shortage_units": "Projected shortage (units)",
-            "supply_coverage_pct": "Supply coverage (%)",
-            "historical_shortage_records": "Recent shortage reports",
-            "historical_shortage_rate_pct": "Recent shortage rate (%)",
-            "status": "Status",
-            "severity": "Severity",
-        }
-    )
-    st.dataframe(
-        alert_table,
-        hide_index=True,
-        use_container_width=True,
+
+risk_tabs = st.tabs(["By blood group", "By blood product"])
+with risk_tabs[0]:
+    display_shortage_risk_table(shortage_alerts, "blood_group", "Blood group")
+with risk_tabs[1]:
+    display_shortage_risk_table(
+        product_shortage_alerts,
+        "product_name",
+        "Blood product",
     )
 
 st.subheader("Forecast vs historical demand comparison")

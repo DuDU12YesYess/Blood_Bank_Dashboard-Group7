@@ -556,21 +556,28 @@ def build_monthly_product_demand_forecast(
     )
 
 
-def build_blood_group_shortage_alerts(
+def build_shortage_risk_levels(
     data: pd.DataFrame,
     demand_forecast: pd.DataFrame,
+    *,
+    breakdown_column: str,
 ) -> pd.DataFrame:
-    """Compare forecast demand with seasonal supply and recent shortage reports."""
+    """Compare forecast demand with seasonal supply for one inventory dimension."""
+    if breakdown_column not in {"blood_group", "product_name"}:
+        raise ValueError(
+            "Shortage risk breakdown must be 'blood_group' or 'product_name'."
+        )
+
     required_data_columns = {
         "year",
         "month",
-        "blood_group",
+        breakdown_column,
         "units_collected_month",
         "shortage_in_last_month",
     }
     required_forecast_columns = {
         "period",
-        "blood_group",
+        breakdown_column,
         "forecast_units",
         "reference_period",
     }
@@ -580,12 +587,12 @@ def build_blood_group_shortage_alerts(
     )
     if missing:
         raise ValueError(
-            "Cannot build blood-group shortage alerts; missing columns: "
+            "Cannot build shortage risk levels; missing columns: "
             + ", ".join(missing)
         )
 
     alert_columns = [
-        "blood_group",
+        breakdown_column,
         "forecast_months",
         "forecast_demand_units",
         "estimated_supply_units",
@@ -605,7 +612,7 @@ def build_blood_group_shortage_alerts(
         [
             "year",
             "month",
-            "blood_group",
+            breakdown_column,
             "units_collected_month",
             "shortage_in_last_month",
         ],
@@ -633,19 +640,19 @@ def build_blood_group_shortage_alerts(
         ),
         errors="coerce",
     )
-    records = records.dropna(subset=["period", "blood_group"])
+    records = records.dropna(subset=["period", breakdown_column])
 
     supply_history = (
-        records.groupby(["period", "blood_group"])["units_collected_month"]
+        records.groupby(["period", breakdown_column])["units_collected_month"]
         .sum(min_count=1)
         .rename("estimated_supply_units")
         .reset_index()
     )
     supply_forecast = demand_forecast.loc[
-        :, ["period", "blood_group", "reference_period", "forecast_units"]
+        :, ["period", breakdown_column, "reference_period", "forecast_units"]
     ].merge(
         supply_history.rename(columns={"period": "reference_period"}),
-        on=["reference_period", "blood_group"],
+        on=["reference_period", breakdown_column],
         how="left",
     )
 
@@ -657,7 +664,7 @@ def build_blood_group_shortage_alerts(
     ]
     shortage_history = recent_history.dropna(
         subset=["shortage_in_last_month"]
-    ).groupby("blood_group").agg(
+    ).groupby(breakdown_column).agg(
         historical_shortage_records=("shortage_in_last_month", "count"),
         historical_shortage_rate_pct=(
             "shortage_in_last_month",
@@ -666,13 +673,13 @@ def build_blood_group_shortage_alerts(
     )
 
     alerts = (
-        demand_forecast.groupby("blood_group")
+        demand_forecast.groupby(breakdown_column)
         .agg(
             forecast_months=("period", "nunique"),
             forecast_demand_units=("forecast_units", "sum"),
         )
         .join(
-            supply_forecast.groupby("blood_group").agg(
+            supply_forecast.groupby(breakdown_column).agg(
                 supply_months_available=("estimated_supply_units", "count"),
                 estimated_supply_units=(
                     "estimated_supply_units",
@@ -727,8 +734,32 @@ def build_blood_group_shortage_alerts(
     return (
         alerts.reset_index()
         .reindex(columns=alert_columns)
-        .sort_values("blood_group")
+        .sort_values(breakdown_column)
         .reset_index(drop=True)
+    )
+
+
+def build_blood_group_shortage_alerts(
+    data: pd.DataFrame,
+    demand_forecast: pd.DataFrame,
+) -> pd.DataFrame:
+    """Build shortage alerts grouped by blood group."""
+    return build_shortage_risk_levels(
+        data,
+        demand_forecast,
+        breakdown_column="blood_group",
+    )
+
+
+def build_blood_product_shortage_alerts(
+    data: pd.DataFrame,
+    demand_forecast: pd.DataFrame,
+) -> pd.DataFrame:
+    """Build shortage alerts grouped by blood product."""
+    return build_shortage_risk_levels(
+        data,
+        demand_forecast,
+        breakdown_column="product_name",
     )
 
 
