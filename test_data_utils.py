@@ -6,8 +6,10 @@ import pandas as pd
 
 from data_utils import (
     authenticate_dashboard,
+    build_facility_collection_recommendations,
     build_facility_level_comparison,
     build_inventory_summary,
+    build_monthly_facility_demand_forecast,
     classify_availability,
     filter_dashboard_data,
     total_expired_units,
@@ -59,6 +61,72 @@ class FacilityLevelComparisonTests(unittest.TestCase):
 
         self.assertEqual(rural["units_collected_vs_national"], -95.0)
         self.assertEqual(rural["units_transfused_vs_national"], -97.2)
+
+
+class FacilityCollectionRecommendationTests(unittest.TestCase):
+    def test_recommends_facility_collection_and_flags_incomplete_supply(self) -> None:
+        data = pd.DataFrame(
+            {
+                "year": [2023] * 6 + [2024] * 3,
+                "month": [2] * 3 + [3] * 3 + [1] * 3,
+                "facility_level": [
+                    "national_blood_centre",
+                    "district_hospital",
+                    "rural_hospital",
+                ]
+                * 3,
+                "units_requested_month": [10, 40, 5, 20, 60, 7, 0, 0, 0],
+                "units_collected_month": [20, 10, 1, 10, 20, None, 0, 0, 0],
+            }
+        )
+        _, forecast = build_monthly_facility_demand_forecast(
+            data,
+            forecast_horizon=2,
+        )
+
+        recommendations = build_facility_collection_recommendations(data, forecast)
+        by_level = recommendations.set_index("facility_level")
+
+        self.assertEqual(
+            recommendations["facility_level"].tolist(),
+            [
+                "district_hospital",
+                "national_blood_centre",
+                "rural_hospital",
+            ],
+        )
+        self.assertEqual(
+            by_level.loc["district_hospital", "forecast_demand_units"],
+            100,
+        )
+        self.assertEqual(
+            by_level.loc["district_hospital", "estimated_supply_units"],
+            30,
+        )
+        self.assertEqual(
+            by_level.loc["district_hospital", "recommended_collection_units"],
+            70,
+        )
+        self.assertEqual(
+            by_level.loc["national_blood_centre", "recommended_collection_units"],
+            0,
+        )
+        self.assertEqual(
+            by_level.loc["rural_hospital", "supply_months_available"],
+            1,
+        )
+        self.assertTrue(
+            pd.isna(
+                by_level.loc[
+                    "rural_hospital",
+                    "recommended_collection_units",
+                ]
+            )
+        )
+        self.assertEqual(
+            by_level.loc["rural_hospital", "planning_guidance"],
+            "Review supply estimate",
+        )
 
 
 class InventorySummaryTests(unittest.TestCase):

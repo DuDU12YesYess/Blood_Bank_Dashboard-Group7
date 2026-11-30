@@ -1,7 +1,11 @@
 import pandas as pd
 import streamlit as st
 
-from data_utils import build_historical_shortage_trends
+from data_utils import (
+    build_facility_collection_recommendations,
+    build_historical_shortage_trends,
+    build_monthly_facility_demand_forecast,
+)
 
 
 def render_supply_chain_dashboard(filtered_data: pd.DataFrame) -> None:
@@ -89,3 +93,110 @@ def render_supply_chain_dashboard(filtered_data: pd.DataFrame) -> None:
             hide_index=True,
             use_container_width=True,
         )
+
+    st.subheader("Recommended collection by facility level")
+    st.caption(
+        "Demand is forecast by facility level for the selected horizon. Estimated "
+        "supply uses collected units from the same months one year earlier. "
+        "Recommendations cover the forecast gap only and do not include a "
+        "safety-stock buffer. Summary totals include only levels with complete "
+        "supply estimates; incomplete levels are marked for review."
+    )
+    forecast_horizon = st.selectbox(
+        "Collection planning horizon",
+        (3, 6, 12),
+        format_func=lambda months: f"{months} months",
+        key="supply_chain_collection_horizon",
+    )
+    _, facility_forecast = build_monthly_facility_demand_forecast(
+        filtered_data,
+        forecast_horizon=forecast_horizon,
+    )
+    collection_recommendations = build_facility_collection_recommendations(
+        filtered_data,
+        facility_forecast,
+    )
+    if collection_recommendations.empty:
+        st.info(
+            "No facility-level demand forecasts are available for collection planning."
+        )
+        return
+
+    estimable_recommendations = collection_recommendations.dropna(
+        subset=["recommended_collection_units"]
+    )
+    if estimable_recommendations.empty:
+        st.info(
+            "Collection quantities cannot be estimated until matching historical "
+            "supply is available for each forecast month."
+        )
+    else:
+        summary_columns = st.columns(4)
+        summary_columns[0].metric(
+            "Forecast demand",
+            f"{estimable_recommendations['forecast_demand_units'].sum():,.0f} units",
+        )
+        summary_columns[1].metric(
+            "Estimated supply",
+            f"{estimable_recommendations['estimated_supply_units'].sum():,.0f} units",
+        )
+        summary_columns[2].metric(
+            "Recommended collection",
+            (
+                f"{estimable_recommendations['recommended_collection_units'].sum():,.0f} "
+                "units"
+            ),
+        )
+        summary_columns[3].metric(
+            "Facility levels to review",
+            int(
+                collection_recommendations["planning_guidance"]
+                .eq("Review supply estimate")
+                .sum()
+            ),
+        )
+
+        collection_chart = estimable_recommendations.loc[
+            estimable_recommendations["recommended_collection_units"] > 0,
+            ["facility_level", "recommended_collection_units"],
+        ].set_index("facility_level").rename(
+            columns={"recommended_collection_units": "Units to collect"}
+        )
+        if collection_chart.empty:
+            st.info(
+                "No positive facility-level collection gaps are currently projected."
+            )
+        else:
+            st.bar_chart(collection_chart)
+
+    recommendation_table = collection_recommendations.rename(
+        columns={
+            "facility_level": "Facility level",
+            "forecast_months": "Forecast months",
+            "supply_months_available": "Supply months available",
+            "forecast_demand_units": "Forecast demand (units)",
+            "estimated_supply_units": "Estimated supply (units)",
+            "supply_coverage_pct": "Supply coverage (%)",
+            "recommended_collection_units": "Recommended collection (units)",
+            "planning_guidance": "Planning guidance",
+        }
+    )
+    recommendation_table["Facility level"] = recommendation_table[
+        "Facility level"
+    ].str.replace("_", " ").str.title()
+    for column in (
+        "Forecast demand (units)",
+        "Estimated supply (units)",
+        "Recommended collection (units)",
+    ):
+        recommendation_table[column] = recommendation_table[column].map(
+            lambda value: f"{value:,.0f}" if pd.notna(value) else "N/A"
+        )
+    recommendation_table["Supply coverage (%)"] = recommendation_table[
+        "Supply coverage (%)"
+    ].map(lambda value: f"{value:.1f}%" if pd.notna(value) else "N/A")
+    st.dataframe(
+        recommendation_table,
+        hide_index=True,
+        use_container_width=True,
+    )

@@ -911,6 +911,176 @@ def build_blood_collection_recommendations(
     )
 
 
+def build_facility_collection_recommendations(
+    data: pd.DataFrame,
+    demand_forecast: pd.DataFrame,
+) -> pd.DataFrame:
+    """Recommend collection quantities by facility level for a forecast horizon."""
+    required_data_columns = {
+        "year",
+        "month",
+        "facility_level",
+        "units_collected_month",
+    }
+    required_forecast_columns = {
+        "period",
+        "reference_period",
+        "facility_level",
+        "forecast_units",
+    }
+    missing = sorted(
+        required_data_columns.difference(data.columns)
+        | required_forecast_columns.difference(demand_forecast.columns)
+    )
+    if missing:
+        raise ValueError(
+            "Cannot recommend facility-level collection quantities; missing columns: "
+            + ", ".join(missing)
+        )
+
+    recommendation_columns = [
+        "facility_level",
+        "forecast_months",
+        "supply_months_available",
+        "forecast_demand_units",
+        "estimated_supply_units",
+        "supply_coverage_pct",
+        "recommended_collection_units",
+        "planning_guidance",
+    ]
+    if demand_forecast.empty:
+        return pd.DataFrame(columns=recommendation_columns)
+
+    supply_history = data.loc[
+        :, ["year", "month", "facility_level", "units_collected_month"]
+    ].copy()
+    for column in ("year", "month", "units_collected_month"):
+        supply_history[column] = pd.to_numeric(
+            supply_history[column],
+            errors="coerce",
+        )
+    supply_history.loc[
+        supply_history["units_collected_month"] < 0,
+        "units_collected_month",
+    ] = pd.NA
+    supply_history["period"] = pd.to_datetime(
+        dict(
+            year=supply_history["year"],
+            month=supply_history["month"],
+            day=1,
+        ),
+        errors="coerce",
+    )
+    supply_history = supply_history.dropna(subset=["period", "facility_level"])
+    supply_history = (
+        supply_history.groupby(["period", "facility_level"])[
+            "units_collected_month"
+        ]
+        .sum(min_count=1)
+        .rename("estimated_supply_units")
+        .reset_index()
+    )
+
+    forecasts = demand_forecast.loc[
+        :, ["period", "reference_period", "facility_level", "forecast_units"]
+    ].copy()
+    forecasts["period"] = pd.to_datetime(forecasts["period"], errors="coerce")
+    forecasts["reference_period"] = pd.to_datetime(
+        forecasts["reference_period"],
+        errors="coerce",
+    )
+    forecasts["forecast_units"] = pd.to_numeric(
+        forecasts["forecast_units"],
+        errors="coerce",
+    )
+    forecasts.loc[forecasts["forecast_units"] < 0, "forecast_units"] = pd.NA
+    forecasts = forecasts.dropna(
+        subset=["period", "reference_period", "facility_level", "forecast_units"]
+    )
+    if forecasts.empty:
+        return pd.DataFrame(columns=recommendation_columns)
+
+    monthly_estimates = forecasts.merge(
+        supply_history.rename(columns={"period": "reference_period"}),
+        on=["reference_period", "facility_level"],
+        how="left",
+    )
+    recommendations = (
+        monthly_estimates.groupby("facility_level", as_index=False)
+        .agg(
+            forecast_months=("period", "nunique"),
+            supply_months_available=("estimated_supply_units", "count"),
+            forecast_demand_units=(
+                "forecast_units",
+                lambda values: values.sum(min_count=1),
+            ),
+            estimated_supply_units=(
+                "estimated_supply_units",
+                lambda values: values.sum(min_count=1),
+            ),
+        )
+        .reindex(
+            columns=[
+                "facility_level",
+                "forecast_months",
+                "supply_months_available",
+                "forecast_demand_units",
+                "estimated_supply_units",
+            ]
+        )
+    )
+    recommendations["estimated_supply_units"] = recommendations[
+        "estimated_supply_units"
+    ].where(
+        recommendations["supply_months_available"].eq(
+            recommendations["forecast_months"]
+        )
+    )
+    recommendations["recommended_collection_units"] = (
+        recommendations["forecast_demand_units"]
+        - recommendations["estimated_supply_units"]
+    ).clip(lower=0)
+    recommendations["supply_coverage_pct"] = (
+        recommendations["estimated_supply_units"]
+        .div(recommendations["forecast_demand_units"])
+        .mul(100)
+        .where(recommendations["forecast_demand_units"] > 0)
+    )
+    recommendations["planning_guidance"] = recommendations.apply(
+        lambda row: (
+            "Review supply estimate"
+            if pd.isna(row["estimated_supply_units"])
+            else (
+                "Collect the recommended quantity"
+                if row["recommended_collection_units"] > 0
+                else "No additional collection indicated"
+            )
+        ),
+        axis=1,
+    )
+    facility_order = {
+        "national_blood_centre": 0,
+        "district_hospital": 1,
+        "rural_hospital": 2,
+    }
+    recommendations["_facility_order"] = recommendations["facility_level"].map(
+        facility_order
+    ).fillna(len(facility_order))
+    return (
+        recommendations.sort_values(
+            [
+                "recommended_collection_units",
+                "_facility_order",
+                "facility_level",
+            ],
+            ascending=[False, True, True],
+            na_position="last",
+        )
+        .reindex(columns=recommendation_columns)
+        .reset_index(drop=True)
+    )
+
+
 def build_blood_collection_priorities(
     shortage_alerts: pd.DataFrame,
 ) -> pd.DataFrame:
