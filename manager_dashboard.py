@@ -14,6 +14,134 @@ from data_utils import (
 from demand_planning import render_demand_planning
 
 
+def render_staff_dashboard(filtered_data: pd.DataFrame) -> None:
+    if filtered_data.empty:
+        st.warning("No records match the selected filters.")
+        return
+
+    expired_units = total_expired_units(filtered_data)
+    metric_columns = st.columns(5)
+    metric_columns[0].metric(
+        "Units requested",
+        f"{int(filtered_data['units_requested_month'].sum()):,}",
+    )
+    metric_columns[1].metric(
+        "Units collected",
+        f"{int(filtered_data['units_collected_month'].sum()):,}",
+    )
+    metric_columns[2].metric(
+        "Units transfused",
+        f"{int(filtered_data['units_transfused'].sum()):,}",
+    )
+    metric_columns[3].metric("Expired units", f"{expired_units:,}")
+    shortage_rate = filtered_data["shortage_in_last_month"].mean() * 100
+    metric_columns[4].metric("Shortage reports", f"{shortage_rate:.1f}%")
+    st.caption(f"Snapshot includes {len(filtered_data):,} selected facility records.")
+
+    st.subheader("Historical collection and transfusion trends")
+    trend_data = aggregate_monthly_trends(filtered_data)
+    if trend_data.empty:
+        st.info("No valid year and month values are available for the trend charts.")
+    else:
+        supply_chart, demand_chart = st.columns(2)
+        with supply_chart:
+            st.markdown("**Monthly collection and transfusion**")
+            st.line_chart(
+                trend_data[
+                    ["units_collected_month", "units_transfused"]
+                ].rename(
+                    columns={
+                        "units_collected_month": "Units collected",
+                        "units_transfused": "Units transfused",
+                    }
+                )
+            )
+        with demand_chart:
+            st.markdown("**Monthly supply and demand**")
+            st.line_chart(
+                trend_data[
+                    ["units_collected_month", "units_requested_month"]
+                ].rename(
+                    columns={
+                        "units_collected_month": "Units collected",
+                        "units_requested_month": "Units requested",
+                    }
+                )
+            )
+
+    availability_counts = filtered_data["availability_state"].value_counts()
+    empty_records = int(availability_counts.get("Empty", 0))
+    low_stock_records = int(availability_counts.get("Low stock", 0))
+    shortage_rate = filtered_data["shortage_in_last_month"].mean() * 100
+    with st.container(border=True):
+        st.markdown("#### Stock status")
+        status_chart, status_metrics = st.columns([1.2, 1])
+        with status_chart:
+            st.bar_chart(
+                pd.DataFrame(
+                    {
+                        "Available": [int(availability_counts.get("Available", 0))],
+                        "Low stock": [low_stock_records],
+                        "Empty": [empty_records],
+                    },
+                ),
+                color=["#1c9b8a", "#e29b43", "#b12a40"],
+            )
+        with status_metrics:
+            availability_columns = st.columns(3)
+            availability_columns[0].metric(
+                "Available",
+                f"{int(availability_counts.get('Available', 0)):,}",
+            )
+            availability_columns[1].metric("Low stock", f"{low_stock_records:,}")
+            availability_columns[2].metric("Empty", f"{empty_records:,}")
+            if empty_records:
+                st.error(
+                    f"{empty_records:,} selected product/facility records show no stock."
+                )
+            elif low_stock_records:
+                st.warning(
+                    f"{low_stock_records:,} selected product/facility records are low stock."
+                )
+            elif shortage_rate >= 50:
+                st.warning(
+                    f"{shortage_rate:.1f}% of selected records report a recent shortage."
+                )
+            else:
+                st.success("No low-stock or empty records in the current selection.")
+            if shortage_rate >= 50 and (empty_records or low_stock_records):
+                st.warning(
+                    f"{shortage_rate:.1f}% of selected records report a recent shortage."
+                )
+            if expired_units:
+                st.warning(
+                    f"{expired_units:,} expired units are included in this selection."
+                )
+
+    st.subheader("Filtered inventory and availability")
+    inventory_summary = build_inventory_summary(filtered_data)
+    if inventory_summary.empty:
+        st.info("No inventory rows match the selected filters.")
+    else:
+        inventory_table = inventory_summary.rename(
+            columns={
+                "period": "Period",
+                "blood_group": "Blood group",
+                "product_name": "Blood product",
+                "records": "Records",
+                "units_collected": "Units collected",
+                "units_requested": "Units requested",
+                "units_transfused": "Units transfused",
+                "units_expired": "Units expired",
+                "availability_rate": "Availability (%)",
+                "shortage_rate": "Shortage (%)",
+                "Available": "Available records",
+                "Low stock": "Low-stock records",
+                "Empty": "Empty records",
+            }
+        )
+        st.dataframe(inventory_table, hide_index=True, use_container_width=True)
+
 def render_manager_dashboard(
     filtered_data: pd.DataFrame,
     data: pd.DataFrame,
@@ -36,12 +164,91 @@ def render_manager_dashboard(
     shortage_rate = filtered_data["shortage_in_last_month"].mean() * 100
 
     metric_columns = st.columns(5)
-    metric_columns[0].metric("Records", f"{len(filtered_data):,}")
+    metric_columns[0].metric("Units requested", f"{requested_units:,}")
     metric_columns[1].metric("Units collected", f"{collected_units:,}")
     metric_columns[2].metric("Units transfused", f"{transfused_units:,}")
     metric_columns[3].metric("Expired units", f"{expired_units:,}")
-    metric_columns[4].metric("Units requested", f"{requested_units:,}")
-    st.metric("Records reporting a shortage", f"{shortage_rate:.1f}%")
+    metric_columns[4].metric("Shortage reports", f"{shortage_rate:.1f}%")
+    st.caption(f"Snapshot includes {len(filtered_data):,} selected facility records.")
+
+    availability_counts = filtered_data["availability_state"].value_counts()
+    empty_records = int(availability_counts.get("Empty", 0))
+    low_stock_records = int(availability_counts.get("Low stock", 0))
+    st.subheader("Supply and demand activity")
+    trend_data = aggregate_monthly_trends(filtered_data)
+    if trend_data.empty:
+        st.info("No valid year and month values are available for the trend charts.")
+    else:
+        supply_chart, comparison_chart = st.columns(2)
+        with supply_chart:
+            st.markdown("**Blood supply activity over time**")
+            supply_trends = trend_data[
+                ["units_collected_month", "units_transfused", "units_expired"]
+            ].rename(
+                columns={
+                    "units_collected_month": "Units collected",
+                    "units_transfused": "Units transfused",
+                    "units_expired": "Units expired",
+                }
+            )
+            st.line_chart(supply_trends)
+
+        with comparison_chart:
+            st.markdown("**Supply vs. demand over time**")
+            supply_demand_trends = trend_data[
+                ["units_collected_month", "units_requested_month"]
+            ].rename(
+                columns={
+                    "units_collected_month": "Units collected",
+                    "units_requested_month": "Units requested",
+                }
+            )
+            st.line_chart(supply_demand_trends)
+
+    with st.container(border=True):
+        st.markdown("#### Stock status")
+        status_chart, status_metrics = st.columns([1.2, 1])
+        with status_chart:
+            st.bar_chart(
+                pd.DataFrame(
+                    {
+                        "Available": [int(availability_counts.get("Available", 0))],
+                        "Low stock": [low_stock_records],
+                        "Empty": [empty_records],
+                    },
+                ),
+                color=["#1c9b8a", "#e29b43", "#b12a40"],
+            )
+        with status_metrics:
+            availability_columns = st.columns(3)
+            availability_columns[0].metric(
+                "Available",
+                f"{int(availability_counts.get('Available', 0)):,}",
+            )
+            availability_columns[1].metric("Low stock", f"{low_stock_records:,}")
+            availability_columns[2].metric("Empty", f"{empty_records:,}")
+            if empty_records:
+                st.error(
+                    f"{empty_records:,} selected product/facility records show no stock."
+                )
+            elif low_stock_records:
+                st.warning(
+                    f"{low_stock_records:,} selected product/facility records are low stock."
+                )
+            elif shortage_rate >= 50:
+                st.warning(
+                    f"{shortage_rate:.1f}% of selected records report a recent shortage."
+                )
+            else:
+                st.success("No low-stock or empty records in the current selection.")
+            if shortage_rate >= 50 and (empty_records or low_stock_records):
+                st.warning(
+                    f"{shortage_rate:.1f}% of selected records report a recent shortage."
+                )
+            if expired_units:
+                st.warning(
+                    f"{expired_units:,} expired units are included in this selection."
+                )
 
     st.subheader("Filtered inventory")
     st.caption(
@@ -146,12 +353,6 @@ def render_manager_dashboard(
         )
         st.dataframe(comparison_table, hide_index=True, use_container_width=True)
 
-    availability_counts = filtered_data["availability_state"].value_counts()
-    availability_columns = st.columns(3)
-    availability_columns[0].metric("Available records", f"{int(availability_counts.get('Available', 0)):,}")
-    availability_columns[1].metric("Low-stock records", f"{int(availability_counts.get('Low stock', 0)):,}")
-    availability_columns[2].metric("Empty records", f"{int(availability_counts.get('Empty', 0)):,}")
-
     st.subheader("Blood product availability")
     availability_summary = (
         filtered_data.groupby(
@@ -169,41 +370,6 @@ def render_manager_dashboard(
         )
     )
     st.dataframe(availability_summary, hide_index=True)
-
-    st.subheader("Historical trends")
-    st.caption("Monthly totals from the selected data source and dashboard filters.")
-    trend_data = aggregate_monthly_trends(filtered_data)
-
-    if trend_data.empty:
-        st.info("No valid year and month values are available for the trend charts.")
-    else:
-        supply_chart, comparison_chart = st.columns(2)
-        with supply_chart:
-            st.markdown("**Blood supply activity over time**")
-            st.caption("Monthly units collected, transfused, and expired.")
-            supply_trends = trend_data[
-                ["units_collected_month", "units_transfused", "units_expired"]
-            ].rename(
-                columns={
-                    "units_collected_month": "Units collected",
-                    "units_transfused": "Units transfused",
-                    "units_expired": "Units expired",
-                }
-            )
-            st.line_chart(supply_trends)
-
-        with comparison_chart:
-            st.markdown("**Supply vs. demand over time**")
-            st.caption("Monthly units collected compared with units requested.")
-            supply_demand_trends = trend_data[
-                ["units_collected_month", "units_requested_month"]
-            ].rename(
-                columns={
-                    "units_collected_month": "Units collected",
-                    "units_requested_month": "Units requested",
-                }
-            )
-            st.line_chart(supply_demand_trends)
 
     st.subheader("Historical blood wastage trends")
     st.caption(

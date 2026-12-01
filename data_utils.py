@@ -2,7 +2,6 @@
 ##use dataset from huggingface to load the data
 from __future__ import annotations
 
-import hmac
 import re
 from typing import BinaryIO
 
@@ -89,21 +88,6 @@ def classify_availability(available_on_survey_day: object, shortage_last_month: 
     if shortage == 1:
         return "Low stock"
     return "Available"
-
-
-def authenticate_dashboard(
-    username: str,
-    password: str,
-    expected_username: str,
-    expected_password: str,
-) -> bool:
-    """Authenticate dashboard credentials using constant-time string comparisons."""
-    if not expected_username or not expected_password:
-        return False
-    return hmac.compare_digest(username, expected_username) and hmac.compare_digest(
-        password,
-        expected_password,
-    )
 
 
 def load_remote_data() -> pd.DataFrame:

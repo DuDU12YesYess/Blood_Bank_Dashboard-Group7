@@ -9,7 +9,7 @@ from data_utils import (
 
 
 def render_supply_chain_dashboard(filtered_data: pd.DataFrame) -> None:
-    st.subheader("Historical shortage occurrences and shortage days")
+    st.subheader("Shortage activity")
     st.caption(
         "Occurrences count records reporting a shortage. Shortage days are summed "
         "across the filtered records for each period."
@@ -48,6 +48,13 @@ def render_supply_chain_dashboard(filtered_data: pd.DataFrame) -> None:
             "Periods with shortages",
             f"{periods_with_shortages:,}",
         )
+        if periods_with_shortages:
+            st.warning(
+                f"Shortages were reported in {periods_with_shortages:,} selected periods. "
+                "Review the trend and collection plan below."
+            )
+        else:
+            st.success("No shortage reports appear in the selected periods.")
 
         occurrence_chart, days_chart = st.columns(2)
         with occurrence_chart:
@@ -125,6 +132,28 @@ def render_supply_chain_dashboard(filtered_data: pd.DataFrame) -> None:
     estimable_recommendations = collection_recommendations.dropna(
         subset=["recommended_collection_units"]
     )
+    review_levels = int(
+        collection_recommendations["planning_guidance"]
+        .eq("Review supply estimate")
+        .sum()
+    )
+    recommended_total = float(
+        estimable_recommendations["recommended_collection_units"].sum()
+    )
+    alert_messages = []
+    if recommended_total > 0:
+        alert_messages.append(
+            f"The forecast shows a {recommended_total:,.0f}-unit collection gap."
+        )
+    if review_levels:
+        alert_messages.append(
+            f"{review_levels} facility level(s) need a supply-estimate review."
+        )
+    if alert_messages:
+        st.warning(" ".join(alert_messages))
+    elif not estimable_recommendations.empty:
+        st.success("The forecast shows no collection gap for the selected horizon.")
+
     if estimable_recommendations.empty:
         st.info(
             "Collection quantities cannot be estimated until matching historical "
@@ -142,19 +171,9 @@ def render_supply_chain_dashboard(filtered_data: pd.DataFrame) -> None:
         )
         summary_columns[2].metric(
             "Recommended collection",
-            (
-                f"{estimable_recommendations['recommended_collection_units'].sum():,.0f} "
-                "units"
-            ),
+            f"{recommended_total:,.0f} units",
         )
-        summary_columns[3].metric(
-            "Facility levels to review",
-            int(
-                collection_recommendations["planning_guidance"]
-                .eq("Review supply estimate")
-                .sum()
-            ),
-        )
+        summary_columns[3].metric("Facility levels to review", review_levels)
 
         collection_chart = estimable_recommendations.loc[
             estimable_recommendations["recommended_collection_units"] > 0,

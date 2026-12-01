@@ -1,11 +1,10 @@
-"""Tests for inventory summaries, filtering, and dashboard authentication."""
+"""Tests for inventory summaries and filtering."""
 
 import unittest
 
 import pandas as pd
 
 from data_utils import (
-    authenticate_dashboard,
     build_facility_collection_recommendations,
     build_facility_level_comparison,
     build_inventory_summary,
@@ -268,25 +267,11 @@ class FilterDashboardDataTests(unittest.TestCase):
         self.assertEqual(low_stock["units_requested_month"].tolist(), [100])
 
 
-class AvailabilityAndAuthorizationTests(unittest.TestCase):
+class AvailabilityTests(unittest.TestCase):
     def test_availability_classification(self) -> None:
         self.assertEqual(classify_availability(1, 0), "Available")
         self.assertEqual(classify_availability(1, 1), "Low stock")
         self.assertEqual(classify_availability(0, 1), "Empty")
-
-    def test_authorized_and_unauthorized_credentials(self) -> None:
-        self.assertTrue(
-            authenticate_dashboard("admin", "secret", "admin", "secret")
-        )
-        self.assertFalse(
-            authenticate_dashboard("guest", "secret", "admin", "secret")
-        )
-        self.assertFalse(
-            authenticate_dashboard("admin", "wrong", "admin", "secret")
-        )
-
-    def test_missing_auth_configuration_denies_access(self) -> None:
-        self.assertFalse(authenticate_dashboard("admin", "secret", "", ""))
 
 
 if __name__ == "__main__":
