@@ -13,7 +13,6 @@ from data_utils import (
 
 
 def render_demand_planning(filtered_data: pd.DataFrame) -> None:
-    st.subheader("Monthly blood demand forecast")
     st.caption(
         "Forecasts use monthly requested units by blood group. Each forecast month "
         "uses that group's demand from the same month in the previous year."

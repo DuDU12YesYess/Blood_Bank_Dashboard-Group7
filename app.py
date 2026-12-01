@@ -2,6 +2,7 @@
 ## connect to streamlit and load the data
 
 import calendar
+from html import escape
 import urllib.error
 from pathlib import Path
 
@@ -25,8 +26,16 @@ from data_utils import (
     load_uploaded_data,
     validate_dashboard_columns,
 )
-from manager_dashboard import render_manager_dashboard, render_staff_dashboard
-from supply_chain_dashboard import render_supply_chain_dashboard
+from manager_dashboard import (
+    MANAGER_SECTIONS,
+    STAFF_SECTIONS,
+    render_manager_dashboard,
+    render_staff_dashboard,
+)
+from supply_chain_dashboard import (
+    SUPPLY_CHAIN_SECTIONS,
+    render_supply_chain_dashboard,
+)
 
 st.set_page_config(page_title="Blood Supply Dashboard", page_icon="🩸", layout="wide")
 
@@ -64,7 +73,7 @@ st.markdown(
     [data-testid="stHeader"] { background: transparent; }
     [data-testid="stMain"] .block-container {
         max-width: 1600px;
-        padding: 1.25rem clamp(1.25rem, 3vw, 2.75rem) 3rem;
+        padding: .6rem clamp(.75rem, 2vw, 1.75rem) 3rem;
     }
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #fff 0%, #fcf8fa 100%);
@@ -171,6 +180,23 @@ st.markdown(
         font-size: .57rem;
         font-weight: 700;
         letter-spacing: .14em;
+    }
+    .sidebar-account {
+        margin: 0 0 .75rem;
+        padding: .7rem .75rem;
+        border: 1px solid #eee6e9;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, .8);
+    }
+    .sidebar-account strong {
+        display: block;
+        overflow-wrap: anywhere;
+        color: var(--ink);
+        font-size: .88rem;
+    }
+    .sidebar-account span {
+        color: var(--muted);
+        font-size: .72rem;
     }
     [data-testid="stButton"] button[kind="secondary"] {
         min-height: 2.55rem;
@@ -479,33 +505,16 @@ def render_blood_bag_art() -> None:
     )
 
 
-def render_page_header(role: str, dashboard_view: str) -> None:
-    if role == "manager":
-        title_column, action_column = st.columns([5, 1.25])
-        with title_column:
-            st.title(
-                "Account management"
-                if dashboard_view == "account_management"
-                else "Summary"
-            )
-        with action_column:
-            action_label = (
-                "Back to summary"
-                if dashboard_view == "account_management"
-                else "Account management"
-            )
-            if st.button(
-                action_label,
-                key="toggle_account_management",
-                use_container_width=True,
-                type="primary",
-            ):
-                st.session_state["account_management_open"] = (
-                    dashboard_view != "account_management"
-                )
-                st.rerun()
-    else:
-        st.title("Summary")
+def render_page_header(
+    dashboard_view: str,
+    selected_section: str,
+) -> None:
+    page_title = (
+        "Account management"
+        if dashboard_view == "account_management"
+        else selected_section
+    )
+    st.title(page_title)
 
 
 def render_account_management() -> None:
@@ -714,9 +723,27 @@ with st.sidebar:
         """,
         unsafe_allow_html=True,
     )
-    st.caption("SIGNED IN")
-    st.write(current_username)
-    st.caption(ROLE_LABELS[current_role])
+    st.markdown(
+        f'<div class="sidebar-account"><strong>{escape(current_username)}</strong>'
+        f"<span>{ROLE_LABELS[current_role]}</span></div>",
+        unsafe_allow_html=True,
+    )
+    if current_role == "manager":
+        account_management_label = (
+            "Back to summary"
+            if st.session_state.get("account_management_open", False)
+            else "Manage accounts"
+        )
+        if st.button(
+            account_management_label,
+            key="toggle_account_management",
+            type="secondary",
+            use_container_width=True,
+        ):
+            st.session_state["account_management_open"] = (
+                not st.session_state.get("account_management_open", False)
+            )
+            st.rerun()
     if st.button("Sign out", key="sidebar_sign_out", use_container_width=True):
         st.session_state.pop("dashboard_username", None)
         st.session_state.pop("dashboard_role", None)
@@ -748,7 +775,30 @@ else:
     st.session_state.pop("account_management_open", None)
     dashboard_view = available_dashboards[0]
 
-render_page_header(current_role, dashboard_view)
+if dashboard_view == "account_management":
+    selected_section = "Summary"
+else:
+    section_options = {
+        "manager": MANAGER_SECTIONS,
+        "staff": STAFF_SECTIONS,
+        "supply_chain": SUPPLY_CHAIN_SECTIONS,
+    }[dashboard_view]
+    with st.sidebar:
+        st.divider()
+        st.markdown(
+            '<div class="page-eyebrow">DASHBOARD SECTIONS</div>',
+            unsafe_allow_html=True,
+        )
+        selected_section = st.selectbox(
+            "Choose a section",
+            section_options,
+            key=f"dashboard_section_{dashboard_view}",
+        )
+
+render_page_header(
+    dashboard_view,
+    selected_section,
+)
 
 if dashboard_view == "account_management":
     render_account_management()
@@ -889,8 +939,8 @@ filtered_data = filter_dashboard_data(
 )
 
 if dashboard_view == "supply_chain":
-    render_supply_chain_dashboard(filtered_data)
+    render_supply_chain_dashboard(filtered_data, selected_section)
 elif dashboard_view == "staff":
-    render_staff_dashboard(filtered_data)
+    render_staff_dashboard(filtered_data, selected_section)
 else:
-    render_manager_dashboard(filtered_data, data, cleaning_summary)
+    render_manager_dashboard(filtered_data, data, cleaning_summary, selected_section)
